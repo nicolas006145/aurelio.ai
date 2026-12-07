@@ -154,6 +154,13 @@ const es = {
       mentorLabel: "Mentor de madurez",
       responding: "Aurelio está respondiendo",
       newReply: "Nueva respuesta disponible",
+      actions: "Acciones de la conversación",
+      rename: "Renombrar",
+      delete: "Eliminar",
+      deleteTitle: "¿Eliminar conversación?",
+      deleteDescription: "Esto eliminará la conversación y todos sus mensajes. No se puede deshacer.",
+      deleteConfirm: "Eliminar",
+      cancelLabel: "Cancelar",
     },
     header: {
       chatLabel: "Conversación honesta sobre madurez",

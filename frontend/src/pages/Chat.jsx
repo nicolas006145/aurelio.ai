@@ -111,6 +111,21 @@ export default function Chat() {
   const activeStreamsRef = useRef(new Set());
   const receivedLenByMsgRef = useRef({});
 
+  // Busca em segundo plano o título gerado (assíncrono no backend) para
+  // atualizar a sidebar sem recarregar a página. Sai assim que o título chega.
+  const pollTitle = useCallback(async (convId, attempts = 6) => {
+    if (!convId) return;
+    for (let i = 0; i < attempts; i++) {
+      await new Promise((r) => setTimeout(r, 2500));
+      try {
+        const { data } = await api.get("/conversations");
+        setConversations(data);
+        const c = data.find((x) => x.id === convId);
+        if (c && (c.title || "").trim()) return;
+      } catch {}
+    }
+  }, []);
+
   const patchMessage = useCallback((id, patch) => {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m)));
   }, []);
@@ -160,14 +175,14 @@ export default function Chat() {
         }
       });
       if (newTitle) setConversations((prev) => prev.map((c) => (c.id === convId ? { ...c, title: newTitle } : c)));
-      setTimeout(loadConversations, 4000);
+      pollTitle(convId);
     } catch (e) {
       patchMessage(currentId, (m) => (m.streaming ? { content: m.content || t("chat.errors.connection"), streaming: false } : {}));
     } finally {
       activeStreamsRef.current.delete(currentId);
       activeStreamsRef.current.delete(assistantId);
     }
-  }, [loadConversations, patchMessage, scrollBottom, t]);
+  }, [patchMessage, pollTitle, scrollBottom, t]);
 
   const selectConversation = useCallback(async (id) => {
     setActiveId(id);
@@ -286,6 +301,17 @@ export default function Chat() {
     await api.delete(`/conversations/${id}`);
     if (activeIdRef.current === id) newConversation();
     loadConversations();
+  };
+
+  const renameConversation = async (id, title) => {
+    const clean = (title || "").trim();
+    if (!clean) return;
+    try {
+      await api.patch(`/conversations/${id}`, { title: clean });
+      setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title: clean, title_edited: true } : c)));
+    } catch {
+      toast.error(t("chat.errors.generic"));
+    }
   };
 
   const ensureConversation = useCallback(async () => {
@@ -408,7 +434,8 @@ export default function Chat() {
         activeId={activeId}
         onSelect={selectConversation}
         onNew={newConversation}
-        onDelete={deleteConversation}
+        onRename={renameConversation}
+        onRequestDelete={deleteConversation}
         onOpenJournal={() => { setJournalOpen(true); setSidebarOpen(false); }}
         user={user}
         onLogout={logout}

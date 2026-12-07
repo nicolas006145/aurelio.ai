@@ -93,7 +93,8 @@ def test_create_and_get_conversation(session, auth_headers):
     assert r.status_code == 200
     convo = r.json()
     assert "id" in convo
-    assert convo["title"] == "Nova conversa"
+    # Título nasce vazio; o front mostra "Nova conversa" até o título automático chegar.
+    assert convo["title"] == ""
     cid = convo["id"]
 
     # get it
@@ -147,17 +148,25 @@ def test_chat_stream_and_title(session, auth_headers):
                     pytest.fail(f"stream error: {payload['error']}")
         assert deltas > 0, "no text deltas received"
         assert done_event is not None
-        assert done_event.get("title") is not None  # first message => title set
+        assert done_event.get("message_id")  # done event identifies the assistant message
+
+    # title is generated in the background after the first exchange; poll until it lands
+    title = ""
+    for _ in range(20):
+        time.sleep(1)
+        r = session.get(f"{API}/conversations/{cid}", headers=auth_headers)
+        title = (r.json()["conversation"].get("title") or "").strip()
+        if title:
+            break
 
     # verify persistence
-    time.sleep(0.5)
     r = session.get(f"{API}/conversations/{cid}", headers=auth_headers)
     body = r.json()
     assert len(body["messages"]) == 2
     assert body["messages"][0]["role"] == "user"
     assert body["messages"][1]["role"] == "assistant"
     assert len(body["messages"][1]["content"]) > 0
-    assert body["conversation"]["title"] != "Nova conversa"
+    assert body["conversation"]["title"].strip()
 
 
 def test_delete_conversation(session, auth_headers):

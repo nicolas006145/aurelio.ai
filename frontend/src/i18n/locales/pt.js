@@ -154,6 +154,13 @@ const pt = {
       mentorLabel: "Mentor de amadurecimento",
       responding: "Aurélio está respondendo",
       newReply: "Nova resposta disponível",
+      actions: "Ações da conversa",
+      rename: "Renomear",
+      delete: "Excluir",
+      deleteTitle: "Excluir conversa?",
+      deleteDescription: "Isso apagará a conversa e todas as mensagens. Não pode ser desfeito.",
+      deleteConfirm: "Excluir",
+      cancelLabel: "Cancelar",
     },
     header: {
       chatLabel: "Conversa honesta sobre amadurecimento",

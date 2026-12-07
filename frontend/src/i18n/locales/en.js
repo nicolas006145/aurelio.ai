@@ -154,6 +154,13 @@ const en = {
       mentorLabel: "Maturity mentor",
       responding: "Aurelius is responding",
       newReply: "New reply available",
+      actions: "Conversation actions",
+      rename: "Rename",
+      delete: "Delete",
+      deleteTitle: "Delete conversation?",
+      deleteDescription: "This will delete the conversation and all its messages. This can't be undone.",
+      deleteConfirm: "Delete",
+      cancelLabel: "Cancel",
     },
     header: {
       chatLabel: "Honest conversation about maturity",

@@ -1153,13 +1153,6 @@ def default_user_settings() -> dict:
     }
 
 
-def make_title(text: str) -> str:
-    t = re.sub(r"\s+", " ", text).strip()
-    if len(t) <= 48:
-        return t or "Nova conversa"
-    return t[:45].rstrip() + "…"
-
-
 _ABBREV_PT = {
     r"\bvc\b": "você", r"\bvcs\b": "vocês", r"\btb\b": "também", r"\bpq\b": "porque",
     r"\bblz\b": "beleza", r"\bmt\b": "muito", r"\btd\b": "tudo", r"\btt\b": "tudo",
@@ -1450,8 +1443,9 @@ class TTSInput(BaseModel):
     lang: Optional[str] = None
 
 
-class ThemeInput(BaseModel):
-    theme: str
+class ConversationUpdate(BaseModel):
+    theme: Optional[str] = None
+    title: Optional[str] = None
 
 
 class JournalInput(BaseModel):
@@ -2259,6 +2253,99 @@ async def classify_theme(conversation_id: str, text: str):
     await db.conversations.update_one({"id": conversation_id}, {"$set": {"theme": theme}})
 
 
+# ---------------------------------------------------------------- auto titles
+# Título gerado em segundo plano por um modelo rápido e barato (não bloqueia a
+# resposta do chat). Configurável por env para trocar de modelo sem mexer no código.
+TITLE_MODEL_PROVIDER = os.environ.get("TITLE_MODEL_PROVIDER", "openai")
+TITLE_MODEL = os.environ.get("TITLE_MODEL", "gpt-4o-mini")
+
+_LANG_NAMES = {"pt": "português do Brasil", "en": "English", "es": "español"}
+
+TITLE_SYSTEM_PROMPT = (
+    "You write very short, meaningful titles for a conversation, like a chat app does. "
+    "Reply with ONLY the title: 2 to 5 words, no quotes, no trailing period, no emojis "
+    "and no prefixes like 'Conversation about'. Summarize the central topic. Always write "
+    "the title in the SAME language as the conversation messages."
+)
+
+_EMOJI_RE = re.compile("[\u2190-\u21FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\U0001F000-\U0001FAFF]")
+_TITLE_PREFIX_RE = re.compile(
+    r"^(t[íi]tulo|title|conversa sobre|conversaci[óo]n sobre|conversation about|sobre|about)"
+    r"\s*[:\-–—]\s*",
+    re.IGNORECASE,
+)
+
+
+def make_title_llm(session_id: str, system_message: str) -> LlmChat:
+    return LlmChat(
+        api_key=EMERGENT_LLM_KEY, session_id=session_id, system_message=system_message,
+    ).with_model(TITLE_MODEL_PROVIDER, TITLE_MODEL)
+
+
+def fallback_title(text: str) -> str:
+    """Fallback: primeira mensagem cortada em até 40 caracteres."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if not t:
+        return ""
+    return (t[:40].rstrip() + "…") if len(t) > 40 else t
+
+
+def clean_title(raw: str) -> str:
+    """Normaliza a saída do modelo: sem aspas, emojis, prefixos nem ponto final."""
+    t = (raw or "").strip()
+    if not t:
+        return ""
+    t = t.splitlines()[0].strip()
+    t = t.strip().strip("\"'\u201c\u201d\u2018\u2019«»")
+    t = _TITLE_PREFIX_RE.sub("", t)
+    t = _EMOJI_RE.sub("", t)
+    t = t.strip().strip("\"'\u201c\u201d\u2018\u2019«»").strip()
+    t = re.sub(r"[\s.!?,;]+$", "", t).strip()
+    t = re.sub(r"\s+", " ", t)
+    return t[:60].strip()
+
+
+async def generate_title(conversation_id: str, user_text: str, assistant_text: str, language: str = "pt", prior: list = None, regenerate: bool = False):
+    """Gera e salva um título curto no idioma da conversa, em segundo plano.
+
+    Nunca sobrescreve títulos renomeados pelo usuário (title_edited) e, quando
+    `regenerate`, roda no máximo uma vez (title_regenerated).
+    """
+    conv_lang = detect_language(assistant_text, detect_language(user_text, language))
+    title = ""
+    try:
+        source = f"User: {user_text}\nAssistant: {assistant_text}"
+        if regenerate and prior:
+            history = "\n".join(
+                f"{'User' if m.get('role') == 'user' else 'Assistant'}: {m.get('content', '')}"
+                for m in prior[-8:]
+                if m.get("content")
+            )
+            source = f"{history}\n{source}"
+        lang_name = _LANG_NAMES.get(conv_lang, "English")
+        system = TITLE_SYSTEM_PROMPT + f"\nThe conversation is in {lang_name}. Write the title in {lang_name}."
+        llm = make_title_llm(f"title-{conversation_id}", system)
+        out = (await llm.send_message(UserMessage(text=source[:4000]))).strip()
+        title = clean_title(out)
+    except Exception:
+        logger.exception("title generation failed")
+        title = ""
+
+    if not title:
+        if regenerate:
+            return  # numa regeração, mantém o título atual em vez de degradar
+        title = fallback_title(user_text)
+    if not title:
+        return
+
+    query = {"id": conversation_id, "title_edited": {"$ne": True}}
+    updates = {"title": title, "title_generated": True, "title_lang": conv_lang}
+    if regenerate:
+        query["title_regenerated"] = {"$ne": True}
+        updates["title_regenerated"] = True
+    await db.conversations.update_one(query, {"$set": updates})
+
+
 # Live reply buffers: message_id -> {"content", "done", "error"}
 _live: dict = {}
 _tasks = set()
@@ -2303,7 +2390,13 @@ async def generate_reply(conversation_id: str, message_id: str, user_text: str, 
         reply_lang = detect_language(full, language)
         asyncio.create_task(_prewarm_audio(full, voice_id, reply_lang))
     if len(prior) == 0:
+        # Primeira troca: gera título e tema em segundo plano (não bloqueia a resposta).
         asyncio.create_task(classify_theme(conversation_id, user_text))
+        if full and not state["error"]:
+            asyncio.create_task(generate_title(conversation_id, user_text, full, language))
+    elif len(prior) == 6 and full and not state["error"]:
+        # Regenera o título uma única vez (só se o usuário não renomeou).
+        asyncio.create_task(generate_title(conversation_id, user_text, full, language, prior=prior, regenerate=True))
 
     await asyncio.sleep(30)
     _live.pop(message_id, None)
@@ -2370,14 +2463,12 @@ async def start_turn(conversation_id: str, user_text: str, mode: str, voice_id: 
     }
     await db.messages.insert_many([dict(user_msg), dict(assistant_msg)])
 
-    new_title = None
-    if len(prior) == 0:
-        new_title = make_title(user_text)
-        await db.conversations.update_one({"id": conversation_id}, {"$set": {"title": new_title}})
+    # O título deixa de ser a primeira mensagem: permanece vazio ("Nova conversa"
+    # no front) até o título automático chegar em segundo plano.
     await db.conversations.update_one({"id": conversation_id}, {"$set": {"updated_at": ts}})
 
     task = spawn_reply(conversation_id, assistant_msg["id"], user_text, prior, mode, voice_id, language)
-    return user_msg, assistant_msg, new_title, task
+    return user_msg, assistant_msg, None, task
 
 
 # ---------------------------------------------------------------- conversations
@@ -2406,12 +2497,35 @@ async def list_pending_messages(user: dict = Depends(get_current_user)):
 @api_router.post("/conversations")
 async def create_conversation(user: dict = Depends(get_current_user)):
     now = now_iso()
+    # Título vazio: o front mostra "Nova conversa" (i18n) até o título automático chegar.
     convo = {
-        "id": str(uuid.uuid4()), "user_id": user["id"], "title": "Nova conversa",
+        "id": str(uuid.uuid4()), "user_id": user["id"], "title": "",
         "theme": None, "created_at": now, "updated_at": now,
     }
     await db.conversations.insert_one(dict(convo))
     return convo
+
+
+@api_router.post("/conversations/backfill-titles")
+async def backfill_titles(limit: int = 5, user: dict = Depends(get_current_user)):
+    """Gera títulos automáticos para conversas antigas, em lotes pequenos e manuais."""
+    convos = await db.conversations.find(
+        {"user_id": user["id"], "title_edited": {"$ne": True}, "title_generated": {"$ne": True}},
+        {"_id": 0, "id": 1},
+    ).sort("updated_at", -1).limit(max(1, min(limit, 20))).to_list(20)
+    started = 0
+    for c in convos:
+        msgs = await db.messages.find(
+            {"conversation_id": c["id"], "status": {"$ne": "error"}}, {"_id": 0}
+        ).sort("created_at", 1).to_list(20)
+        msgs = [m for m in msgs if m.get("content")]
+        user_text = next((m["content"] for m in msgs if m.get("role") == "user"), "")
+        if not user_text:
+            continue
+        assistant_text = next((m["content"] for m in msgs if m.get("role") == "assistant"), "")
+        asyncio.create_task(generate_title(c["id"], user_text, assistant_text, prior=msgs[:-2] or None))
+        started += 1
+    return {"ok": True, "started": started}
 
 
 async def owned_conversation(conversation_id: str, user: dict) -> dict:
@@ -2431,12 +2545,24 @@ async def get_conversation(conversation_id: str, user: dict = Depends(get_curren
 
 
 @api_router.patch("/conversations/{conversation_id}")
-async def update_conversation(conversation_id: str, data: ThemeInput, user: dict = Depends(get_current_user)):
+async def update_conversation(conversation_id: str, data: ConversationUpdate, user: dict = Depends(get_current_user)):
     await owned_conversation(conversation_id, user)
-    if data.theme not in THEMES:
-        raise HTTPException(status_code=400, detail="Tema inválido")
-    await db.conversations.update_one({"id": conversation_id}, {"$set": {"theme": data.theme}})
-    return {"ok": True, "theme": data.theme}
+    updates = {}
+    if data.theme is not None:
+        if data.theme not in THEMES:
+            raise HTTPException(status_code=400, detail="Tema inválido")
+        updates["theme"] = data.theme
+    if data.title is not None:
+        title = re.sub(r"\s+", " ", data.title).strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="Título vazio")
+        updates["title"] = title[:80]
+        # Renomeação manual: nunca sobrescrever depois.
+        updates["title_edited"] = True
+    if not updates:
+        raise HTTPException(status_code=400, detail="Nada para atualizar")
+    await db.conversations.update_one({"id": conversation_id, "user_id": user["id"]}, {"$set": updates})
+    return {"ok": True, **updates}
 
 
 @api_router.delete("/conversations/{conversation_id}")

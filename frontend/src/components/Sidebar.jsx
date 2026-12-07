@@ -1,15 +1,74 @@
 import { useState, memo } from "react";
-import { Plus, Trash2, LogOut, X, BookMarked, ChevronDown, Sparkles, CreditCard } from "lucide-react";
+import { Plus, Trash2, LogOut, X, BookMarked, ChevronDown, Sparkles, CreditCard, MoreVertical, Pencil, Check } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useThemes, themeOf } from "@/lib/themes";
 import { SubscriptionBell } from "@/components/SubscriptionBell";
 import { useI18n } from "@/i18n/I18nContext";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
 
 const STATUE =
   "https://images.unsplash.com/photo-1601887389937-0b02c26b602c?crop=entropy&cs=srgb&fm=jpg&w=200&q=80";
 
-const ConversationItem = memo(function ConversationItem({ c, active, onSelect, onDelete, hasPending, hasNew, t }) {
+const ConversationItem = memo(function ConversationItem({ c, active, onSelect, onRename, onRequestDelete, hasPending, hasNew, t }) {
   const { Icon } = themeOf(c.theme, t);
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(c.title || "");
+  const savedTitle = (c.title || "").trim();
+  const displayTitle = savedTitle || t("chat.sidebar.newConversation");
+
+  const commit = () => {
+    const v = value.trim();
+    setEditing(false);
+    if (v && v !== savedTitle) onRename(c.id, v);
+  };
+  const cancel = () => {
+    setEditing(false);
+    setValue(c.title || "");
+  };
+
+  if (editing) {
+    return (
+      <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-card)]">
+        <Icon size={15} className="shrink-0 text-[var(--text-muted)]" />
+        <input
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") cancel();
+          }}
+          onBlur={commit}
+          aria-label={t("chat.sidebar.rename")}
+          className="flex-1 min-w-0 rounded-md border border-[var(--border-accent)] bg-[var(--bg-main)] px-2 py-1 text-sm text-[var(--text-primary)] outline-none"
+        />
+        <button
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={commit}
+          aria-label={t("chat.sidebar.rename")}
+          className="shrink-0 text-[var(--terracotta)]"
+        >
+          <Check size={15} />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="chat-history-item"
@@ -21,28 +80,45 @@ const ConversationItem = memo(function ConversationItem({ c, active, onSelect, o
       }`}
     >
       <Icon size={15} className="shrink-0 text-[var(--text-muted)]" />
-      <span className="flex-1 truncate text-sm">{c.title}</span>
+      <span key={displayTitle} title={displayTitle} className="flex-1 truncate text-sm animate-in fade-in duration-500">
+        {displayTitle}
+      </span>
       {hasPending && (
         <span className="grid place-items-center shrink-0 h-2.5 w-2.5 rounded-full bg-[var(--terracotta)] animate-pulse" title={t("chat.sidebar.responding")} />
       )}
       {!hasPending && hasNew && (
         <span className="grid place-items-center shrink-0 h-2 w-2 rounded-full bg-green-500" title={t("chat.sidebar.newReply")} />
       )}
-      <button
-        data-testid="chat-history-delete"
-        onClick={(e) => {
-          e.stopPropagation();
-          onDelete(c.id);
-        }}
-        className={`text-[var(--text-muted)] hover:text-red-400 transition-opacity ${hasPending || hasNew ? "opacity-0 group-hover:opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-      >
-        <Trash2 size={14} />
-      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            data-testid="chat-history-menu"
+            onClick={(e) => e.stopPropagation()}
+            aria-label={t("chat.sidebar.actions")}
+            title={t("chat.sidebar.actions")}
+            className="shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-opacity opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100"
+          >
+            <MoreVertical size={15} />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-[10rem]">
+          <DropdownMenuItem onSelect={() => { setValue(c.title || ""); setEditing(true); }}>
+            <Pencil size={14} /> {t("chat.sidebar.rename")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="chat-history-delete"
+            onSelect={() => onRequestDelete(c.id)}
+            className="text-red-400 focus:text-red-400"
+          >
+            <Trash2 size={14} /> {t("chat.sidebar.delete")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 });
 
-function ThemeGroup({ theme, items, activeId, onSelect, onDelete, pendingMap, newMap, t }) {
+function ThemeGroup({ theme, items, activeId, onSelect, onRename, onRequestDelete, pendingMap, newMap, t }) {
   const [open, setOpen] = useState(true);
   const { label, Icon } = themeOf(theme, t);
   return (
@@ -63,7 +139,8 @@ function ThemeGroup({ theme, items, activeId, onSelect, onDelete, pendingMap, ne
               c={c}
               active={activeId === c.id}
               onSelect={onSelect}
-              onDelete={onDelete}
+              onRename={onRename}
+              onRequestDelete={onRequestDelete}
               hasPending={pendingMap?.[c.id]}
               hasNew={newMap?.[c.id]}
               t={t}
@@ -93,7 +170,8 @@ export function Sidebar({
   activeId,
   onSelect,
   onNew,
-  onDelete,
+  onRename,
+  onRequestDelete,
   onOpenJournal,
   user,
   onLogout,
@@ -103,6 +181,19 @@ export function Sidebar({
   const { t } = useI18n();
   const THEMES = useThemes();
   const [filter, setFilter] = useState("all");
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const requestDelete = (id) => {
+    setPendingDelete(id);
+    setConfirmOpen(true);
+  };
+  const confirmDelete = () => {
+    if (pendingDelete && onRequestDelete) onRequestDelete(pendingDelete);
+    setConfirmOpen(false);
+    setPendingDelete(null);
+  };
+  const deleteTitle = conversations.find((c) => c.id === pendingDelete)?.title?.trim();
   const usedThemes = THEMES.filter((th) => conversations.some((c) => themeOf(c.theme, t).id === th.id));
   const visible = filter === "all" ? conversations : conversations.filter((c) => themeOf(c.theme, t).id === filter);
   const navigate = useNavigate();
@@ -196,7 +287,8 @@ export function Sidebar({
                     items={items}
                     activeId={activeId}
                     onSelect={onSelect}
-                    onDelete={onDelete}
+                    onRename={onRename}
+                    onRequestDelete={requestDelete}
                     pendingMap={pendingByConversation}
                     newMap={newByConversation}
                     t={t}
@@ -209,7 +301,8 @@ export function Sidebar({
                   c={c}
                   active={activeId === c.id}
                   onSelect={onSelect}
-                  onDelete={onDelete}
+                  onRename={onRename}
+                  onRequestDelete={requestDelete}
                   hasPending={pendingByConversation?.[c.id]}
                   hasNew={newByConversation?.[c.id]}
                   t={t}
@@ -269,6 +362,32 @@ export function Sidebar({
           </div>
         </div>
       </aside>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent className="bg-[var(--bg-surface)] border-[var(--border)]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[var(--text-primary)]">
+              {t("chat.sidebar.deleteTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-[var(--text-secondary)]">
+              {t("chat.sidebar.deleteDescription")}
+              {deleteTitle ? ` "${deleteTitle}"` : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="border-[var(--border)] text-[var(--text-secondary)]">
+              {t("chat.sidebar.cancelLabel")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="chat-history-delete-confirm"
+              onClick={confirmDelete}
+              className="bg-red-500 text-white hover:bg-red-600"
+            >
+              {t("chat.sidebar.deleteConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
