@@ -90,9 +90,9 @@ export function VoiceSettingsDialog({
   const userPlanName =
     activeSub?.plan_name ||
     (userPlanId === "mentor"
-      ? "Aurélio Mentor"
+      ? t("voiceSettings.planMentorName")
       : userPlanId === "founder"
-      ? "Aurélio Fundador"
+      ? t("voiceSettings.planFounderName")
       : t("common.free"));
 
   const availableVoices = useMemo(() => voices.filter((v) => v.allowed), [voices]);
@@ -110,7 +110,7 @@ export function VoiceSettingsDialog({
         setSelected(voice.id);
       } else {
         const planRequiredName =
-          voice.required_plan === "mentor" ? "Aurélio Mentor" : "Aurélio Fundador";
+          voice.required_plan === "mentor" ? t("voiceSettings.planMentorName") : t("voiceSettings.planFounderName");
         toast.info(
           t("voiceSettings.lockedNotice", {
             name: voice.persona_name || voice.label,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
+import { useI18n } from "../i18n/I18nContext";
 
 export function useTheme() {
   const [theme, setTheme] = useState(
@@ -13,12 +14,13 @@ export function useTheme() {
 }
 
 export function ThemeToggle({ theme, toggle }) {
+  const { t } = useI18n();
   return (
     <button
       data-testid="theme-toggle-button"
       onClick={toggle}
       className="grid place-items-center h-9 w-9 rounded-full border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--terracotta)] hover:border-[var(--border-accent)] transition-colors"
-      aria-label="Alternar tema"
+      aria-label={t("common.toggleTheme")}
     >
       {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
     </button>

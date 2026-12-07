@@ -1,8 +1,10 @@
 import { useState, memo } from "react";
 import { Volume2, Loader2, Square, Copy, Check, BookMarked } from "lucide-react";
 import { VoiceWave } from "@/components/VoiceWave";
+import { useI18n } from "../i18n/I18nContext";
 
 function MessageBubble({ message, onSpeak, onSaveQuote, isPlaying, isLoading, personaName = "Aurélio" }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const isUser = message.role === "user";
@@ -65,7 +67,7 @@ function MessageBubble({ message, onSpeak, onSaveQuote, isPlaying, isLoading, pe
             ) : (
               <Volume2 size={14} />
             )}
-            <span>{isPlaying ? "Ouvindo…" : `Ouvir a voz de ${personaName}`}</span>
+            <span>{isPlaying ? t("messageBubble.listening") : t("messageBubble.listenToVoice", { name: personaName })}</span>
           </button>
           <button
             data-testid="save-quote-button"
@@ -73,14 +75,14 @@ function MessageBubble({ message, onSpeak, onSaveQuote, isPlaying, isLoading, pe
             className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--terracotta)] transition-colors"
           >
             {saved ? <Check size={13} /> : <BookMarked size={13} />}
-            {saved ? "Guardado no diário" : "Guardar no diário"}
+            {saved ? t("messageBubble.savedToJournal") : t("messageBubble.saveToJournal")}
           </button>
           <button
             onClick={copy}
             className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
           >
             {copied ? <Check size={13} /> : <Copy size={13} />}
-            {copied ? "Copiado" : "Copiar"}
+            {copied ? t("messageBubble.copied") : t("messageBubble.copy")}
           </button>
         </div>
       )}

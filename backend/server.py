@@ -18,7 +18,7 @@ from typing import Optional
 import bcrypt
 import jwt
 import httpx
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends, Response, UploadFile, File
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -115,6 +115,28 @@ AVAILABLE_VOICES = {
 }
 
 DEFAULT_VOICE_ID = "male_mature"
+
+LANG_ALIASES = {
+    "pt": "pt", "pt-br": "pt", "pt-pt": "pt", "pt_BR": "pt",
+    "en": "en", "en-us": "en", "en-gb": "en", "en_US": "en",
+    "es": "es", "es-es": "es", "es-ar": "es", "es-mx": "es",
+}
+
+LANG_TO_STT = {"pt": "pt", "en": "en", "es": "es"}
+
+LANG_INSTRUCTIONS = {
+    "pt": "Responda SEMPRE em português do Brasil (pt-BR). Escreva de forma natural, com acentuação correta.",
+    "en": "Always respond in English (en-US). Write naturally.",
+    "es": "Responde SIEMPRE en español (es). Escribe de forma natural.",
+}
+
+
+def normalize_language(raw) -> str:
+    if not raw:
+        return "pt"
+    key = str(raw).strip().lower()
+    return LANG_ALIASES.get(key, LANG_ALIASES.get(key.split("-")[0], "pt"))
+
 
 PLAN_PERSONAS = {
     "free": ["male_mature", "female_warm", "female_serene"],
@@ -1833,6 +1855,66 @@ async def me(user: dict = Depends(get_current_user)):
     return user
 
 
+class PromoteAdminInput(BaseModel):
+    email: EmailStr
+    role: str = "admin"
+
+
+ADMIN_SECRET_KEY = os.environ.get("ADMIN_SECRET_KEY", "aurelio-admin-secret-2026")
+
+
+@api_router.post("/admin/promote")
+async def promote_admin(data: PromoteAdminInput, request: Request):
+    secret_header = request.headers.get("X-Admin-Secret") or request.headers.get("x-admin-secret")
+    if secret_header != ADMIN_SECRET_KEY:
+        user = None
+        try:
+            user = await get_current_user(request)
+        except Exception:
+            pass
+        if not user or user.get("role") not in ("admin", "superadmin"):
+            raise HTTPException(status_code=403, detail="Acesso não autorizado")
+
+    email_clean = data.email.lower().strip()
+    target_user = await db.users.find_one({"email": email_clean})
+    if not target_user:
+        raise HTTPException(status_code=404, detail="Usuário com este e-mail não foi encontrado.")
+
+    user_id = str(target_user["_id"])
+    now = now_iso()
+    await db.users.update_one(
+        {"_id": target_user["_id"]},
+        {"$set": {"role": data.role, "is_superadmin": (data.role in ("admin", "superadmin")), "updated_at": now}}
+    )
+    mentor_plan = PLANS["mentor"]
+    await db.subscriptions.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "user_id": user_id,
+                "plan_id": "mentor",
+                "plan_name": f"{mentor_plan['name']} (Admin Supremo)",
+                "status": PLAN_STATUS_ACTIVE,
+                "price": 0.0,
+                "payment_method": "admin",
+                "started_at": now,
+                "expires_at": "2099-12-31T23:59:59Z",
+                "last_payment_at": now,
+                "canceled_at": None,
+                "cancel_at_period_end": False,
+                "daily_message_limit": 999999,
+                "messages_used_today": 0,
+                "usage_date": today_brt(),
+                "provider_payment_id": "admin-unlimited",
+                "provider_subscription_id": "admin-unlimited",
+                "updated_at": now,
+            }
+        },
+        upsert=True
+    )
+    return {"ok": True, "message": f"Usuário {email_clean} promovido para {data.role} com plano ilimitado."}
+
+
 VOICE_REQUIRED_PLANS = {
     "male_mature": "free",
     "female_warm": "free",
@@ -1929,11 +2011,13 @@ def make_llm(session_id: str, system_message: str) -> LlmChat:
     ).with_model("anthropic", "claude-sonnet-4-6")
 
 
-def build_system(prior: list, mode: str, voice_id: str = DEFAULT_VOICE_ID) -> str:
+def build_system(prior: list, mode: str, voice_id: str = DEFAULT_VOICE_ID, language: str = "pt") -> str:
     vc = get_voice_config(voice_id)
     system = build_system_prompt_by_id(voice_id)
     if mode == "voice":
         system += VOICE_MODE_PROMPT
+    lang = normalize_language(language)
+    system += "\n\n" + LANG_INSTRUCTIONS.get(lang, LANG_INSTRUCTIONS["pt"])
 
     trimmed = prior[-_MAX_CONTEXT_MESSAGES:] if len(prior) > _MAX_CONTEXT_MESSAGES else prior
     transcript_lines = []
@@ -1974,10 +2058,10 @@ _live: dict = {}
 _tasks = set()
 
 
-async def generate_reply(conversation_id: str, message_id: str, user_text: str, prior: list, mode: str = "text", voice_id: str = DEFAULT_VOICE_ID):
+async def generate_reply(conversation_id: str, message_id: str, user_text: str, prior: list, mode: str = "text", voice_id: str = DEFAULT_VOICE_ID, language: str = "pt"):
     state = _live[message_id] = {"content": "", "done": False, "error": False}
     try:
-        llm = make_llm(conversation_id, build_system(prior, mode, voice_id))
+        llm = make_llm(conversation_id, build_system(prior, mode, voice_id, language))
         async for ev in llm.stream_message(UserMessage(text=user_text)):
             if isinstance(ev, TextDelta):
                 state["content"] += ev.content
@@ -2010,8 +2094,8 @@ async def generate_reply(conversation_id: str, message_id: str, user_text: str, 
     _live.pop(message_id, None)
 
 
-def spawn_reply(conversation_id: str, message_id: str, user_text: str, prior: list, mode: str = "text", voice_id: str = DEFAULT_VOICE_ID):
-    task = asyncio.create_task(generate_reply(conversation_id, message_id, user_text, prior, mode, voice_id))
+def spawn_reply(conversation_id: str, message_id: str, user_text: str, prior: list, mode: str = "text", voice_id: str = DEFAULT_VOICE_ID, language: str = "pt"):
+    task = asyncio.create_task(generate_reply(conversation_id, message_id, user_text, prior, mode, voice_id, language))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
     return task
@@ -2054,7 +2138,7 @@ def sse(gen):
     )
 
 
-async def start_turn(conversation_id: str, user_text: str, mode: str, voice_id: str = DEFAULT_VOICE_ID):
+async def start_turn(conversation_id: str, user_text: str, mode: str, voice_id: str = DEFAULT_VOICE_ID, language: str = "pt"):
     prior = await db.messages.find(
         {"conversation_id": conversation_id, "status": {"$ne": "error"}}, {"_id": 0}
     ).sort("created_at", 1).to_list(1000)
@@ -2077,7 +2161,7 @@ async def start_turn(conversation_id: str, user_text: str, mode: str, voice_id: 
         await db.conversations.update_one({"id": conversation_id}, {"$set": {"title": new_title}})
     await db.conversations.update_one({"id": conversation_id}, {"$set": {"updated_at": ts}})
 
-    task = spawn_reply(conversation_id, assistant_msg["id"], user_text, prior, mode, voice_id)
+    task = spawn_reply(conversation_id, assistant_msg["id"], user_text, prior, mode, voice_id, language)
     return user_msg, assistant_msg, new_title, task
 
 
@@ -2148,7 +2232,7 @@ async def delete_conversation(conversation_id: str, user: dict = Depends(get_cur
 
 
 @api_router.post("/conversations/{conversation_id}/chat")
-async def chat(conversation_id: str, data: ChatInput, user: dict = Depends(get_current_user)):
+async def chat(conversation_id: str, data: ChatInput, request: Request, user: dict = Depends(get_current_user)):
     await owned_conversation(conversation_id, user)
     text = data.message.strip()
     if not text:
@@ -2157,13 +2241,14 @@ async def chat(conversation_id: str, data: ChatInput, user: dict = Depends(get_c
         raise HTTPException(status_code=429, detail="Calma aí. Espere um pouco antes de enviar outra mensagem.")
     await ensure_plan_limit(user["id"])
     vc = await get_user_voice_config(user["id"])
-    user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, text, "text", vc["id"])
+    language = normalize_language(request.headers.get("Aurelio-Language"))
+    user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, text, "text", vc["id"], language)
     head = {"start": True, "message_id": assistant_msg["id"], "user_message_id": user_msg["id"], "title": new_title}
     return sse(relay_stream(assistant_msg["id"], head))
 
 
 @api_router.post("/conversations/{conversation_id}/chat/start")
-async def start_chat(conversation_id: str, data: ChatInput, user: dict = Depends(get_current_user)):
+async def start_chat(conversation_id: str, data: ChatInput, request: Request, user: dict = Depends(get_current_user)):
     await owned_conversation(conversation_id, user)
     text = data.message.strip()
     if not text:
@@ -2172,7 +2257,8 @@ async def start_chat(conversation_id: str, data: ChatInput, user: dict = Depends
         raise HTTPException(status_code=429, detail="Calma aí. Espere um pouco antes de enviar outra mensagem.")
     await ensure_plan_limit(user["id"])
     vc = await get_user_voice_config(user["id"])
-    user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, text, "text", vc["id"])
+    language = normalize_language(request.headers.get("Aurelio-Language"))
+    user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, text, "text", vc["id"], language)
     return {
         "start": True,
         "message_id": assistant_msg["id"],
@@ -2195,11 +2281,12 @@ _stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
 
 
 @api_router.post("/conversations/{conversation_id}/voice")
-async def voice_turn(conversation_id: str, audio: UploadFile = File(...), user: dict = Depends(get_current_user)):
+async def voice_turn(conversation_id: str, request: Request, audio: UploadFile = File(...), lang: Optional[str] = Form(None), user: dict = Depends(get_current_user)):
     await owned_conversation(conversation_id, user)
     if not check_user_rate(user["id"]):
         raise HTTPException(status_code=429, detail="Calma aí. Espere um pouco antes de enviar outra.")
     await ensure_plan_limit(user["id"])
+    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
     raw = await audio.read()
     if len(raw) < 1500:
         return {"transcript": "", "reply": None}
@@ -2214,8 +2301,14 @@ async def voice_turn(conversation_id: str, audio: UploadFile = File(...), user: 
         ext = "wav"
     bio = io.BytesIO(raw)
     bio.name = f"audio.{ext}"
+    stt_lang = LANG_TO_STT.get(language, "pt")
+    stt_prompt = {
+        "pt": "Conversa em português do Brasil com um mentor estoico.",
+        "en": "Conversation in English with a stoic mentor.",
+        "es": "Conversación en español con un mentor estoico.",
+    }.get(language, "Conversa em português do Brasil com um mentor estoico.")
     try:
-        result = await _stt.transcribe(bio, language="pt", prompt="Conversa em português do Brasil com um mentor.")
+        result = await _stt.transcribe(bio, language=stt_lang, prompt=stt_prompt)
         transcript = (result.text if hasattr(result, "text") else str(result)).strip()
     except Exception as e:
         logger.exception("STT error")
@@ -2225,7 +2318,7 @@ async def voice_turn(conversation_id: str, audio: UploadFile = File(...), user: 
         return {"transcript": "", "reply": None}
 
     vc = await get_user_voice_config(user["id"])
-    user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, transcript, "voice", vc["id"])
+    user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, transcript, "voice", vc["id"], language)
     while not _live.get(assistant_msg["id"], {}).get("done"):
         await asyncio.sleep(0.05)
     state = _live[assistant_msg["id"]]

@@ -192,8 +192,17 @@ export default function Landing() {
         </div>
       </section>
 
-      <footer className="relative z-10 border-t border-[var(--border)] py-8 text-center text-xs text-[var(--text-muted)]">
-        {t("landing.footer")}
+      <footer className="relative z-10 border-t border-[var(--border)] py-8 text-center text-xs text-[var(--text-muted)] space-y-2">
+        <p>{t("landing.footer")}</p>
+        <p className="flex items-center justify-center gap-3">
+          <a href="/termos" className="underline underline-offset-2 hover:text-[var(--text-secondary)] transition-colors">
+            {t("terms.link")}
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="/privacidade" className="underline underline-offset-2 hover:text-[var(--text-secondary)] transition-colors">
+            {t("privacy.link")}
+          </a>
+        </p>
       </footer>
     </div>
   );

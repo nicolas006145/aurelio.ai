@@ -3,8 +3,12 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { VoiceWave } from "@/components/VoiceWave";
 import { StoryCardModal } from "@/components/StoryCardModal";
+import { useI18n } from "../i18n/I18nContext";
+
+const DATE_LOCALE = { pt: "pt-BR", en: "en-US", es: "es-ES" };
 
 export function DailyReflection({ reflection, open, onClose, onSpeak, isPlaying, isLoading, onDiscuss, onSaveQuote, personaName = "Aurélio" }) {
+  const { t, language } = useI18n();
   const [saved, setSaved] = useState(false);
   const [showStoryModal, setShowStoryModal] = useState(false);
   if (!reflection) return null;
@@ -39,17 +43,17 @@ export function DailyReflection({ reflection, open, onClose, onSpeak, isPlaying,
               data-testid="daily-reflection-close"
               onClick={onClose}
               className="absolute right-4 top-4 text-[var(--text-muted)] hover:text-[var(--text-primary)] z-10"
-              aria-label="Fechar"
+              aria-label={t("dailyReflection.close")}
             >
               <X size={18} />
             </button>
             <div className="relative z-10">
               <div className="flex items-center gap-2 text-[var(--terracotta)]">
                 <Sun size={15} />
-                <span className="eyebrow">Reflexão do dia</span>
+                <span className="eyebrow">{t("dailyReflection.title")}</span>
               </div>
               <p className="mt-1 text-xs text-[var(--text-muted)] capitalize">
-                {new Date(reflection.date + "T12:00:00").toLocaleDateString("pt-BR", {
+                {new Date(reflection.date + "T12:00:00").toLocaleDateString(DATE_LOCALE[language] || "pt-BR", {
                   weekday: "long", day: "numeric", month: "long",
                 })}
                 {" · "}
@@ -79,7 +83,7 @@ export function DailyReflection({ reflection, open, onClose, onSpeak, isPlaying,
                   ) : (
                     <Volume2 size={15} className="shrink-0" />
                   )}
-                  <span>{isPlaying ? "Parar" : "Ouvir"}</span>
+                  <span>{isPlaying ? t("dailyReflection.stop") : t("dailyReflection.listen")}</span>
                 </button>
                 <button
                   data-testid="daily-reflection-discuss"
@@ -87,7 +91,7 @@ export function DailyReflection({ reflection, open, onClose, onSpeak, isPlaying,
                   className="flex items-center justify-center gap-2 rounded-full border border-[var(--border-accent)] text-[var(--terracotta)] px-4 py-2.5 text-sm font-medium hover:bg-[var(--terracotta)]/10 transition-colors w-full"
                 >
                   <MessageSquare size={15} className="shrink-0" />
-                  <span>Conversar sobre isso</span>
+                  <span>{t("dailyReflection.talkAbout")}</span>
                 </button>
                 <button
                   data-testid="daily-reflection-save"
@@ -95,7 +99,7 @@ export function DailyReflection({ reflection, open, onClose, onSpeak, isPlaying,
                   className="flex items-center justify-center gap-2 rounded-full border border-[var(--border)] text-[var(--text-secondary)] px-4 py-2.5 text-sm hover:text-[var(--text-primary)] hover:border-[var(--border-accent)] transition-colors w-full"
                 >
                   {saved ? <Check size={15} className="shrink-0 text-emerald-400" /> : <BookMarked size={15} className="shrink-0" />}
-                  <span>{saved ? "Guardado" : "Guardar no diário"}</span>
+                  <span>{saved ? t("dailyReflection.saved") : t("dailyReflection.saveToJournal")}</span>
                 </button>
                 <button
                   data-testid="daily-reflection-share"
@@ -103,7 +107,7 @@ export function DailyReflection({ reflection, open, onClose, onSpeak, isPlaying,
                   className="flex items-center justify-center gap-2 rounded-full border border-[var(--border)] text-[var(--text-secondary)] px-4 py-2.5 text-sm hover:text-[var(--terracotta)] hover:border-[var(--border-accent)] transition-colors w-full"
                 >
                   <Share2 size={15} className="shrink-0" />
-                  <span>Card Stories</span>
+                  <span>{t("dailyReflection.storiesCard")}</span>
                 </button>
               </div>
             </div>

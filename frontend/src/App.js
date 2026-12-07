@@ -8,6 +8,8 @@ import Auth from "@/pages/Auth";
 import Chat from "@/pages/Chat";
 import MyPlan from "@/pages/MyPlan";
 import PricingPlans from "@/components/PricingPlans";
+import Terms from "@/pages/Terms";
+import Privacy from "@/pages/Privacy";
 
 function Loader({ label }) {
   const { t } = useI18n();
@@ -78,6 +80,10 @@ function AppRouter() {
       <Route path="/" element={<Landing />} />
       <Route path="/auth" element={<AuthRoute />} />
       <Route path="/planos" element={<PricingPlans />} />
+      <Route path="/termos" element={<Terms />} />
+      <Route path="/terms" element={<Terms />} />
+      <Route path="/privacidade" element={<Privacy />} />
+      <Route path="/privacy" element={<Privacy />} />
       <Route
         path="/chat"
         element={

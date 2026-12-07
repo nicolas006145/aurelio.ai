@@ -5,16 +5,18 @@ import { toast } from "sonner";
 import { useI18n } from "@/i18n/I18nContext";
 
 export function StoryCardModal({ open, onClose, text, author = "Aurélio", date = "" }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [downloading, setDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
   const cardPreviewRef = useRef(null);
 
   if (!open || !text) return null;
 
+  const DATE_LOCALE = { pt: "pt-BR", en: "en-US", es: "es-ES" };
+  const dateLocale = DATE_LOCALE[language] || "pt-BR";
   const displayDate = date
-    ? new Date(date).toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" })
-    : new Date().toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" });
+    ? new Date(date).toLocaleDateString(dateLocale, { day: "numeric", month: "long", year: "numeric" })
+    : new Date().toLocaleDateString(dateLocale, { day: "numeric", month: "long", year: "numeric" });
 
   const renderCanvas = async () => {
     const width = 1080;
@@ -60,12 +62,12 @@ export function StoryCardModal({ open, onClose, text, author = "Aurélio", date 
     ctx.textAlign = "center";
     ctx.fillStyle = "#c97a3e";
     ctx.font = "bold 44px 'Cormorant Garamond', Georgia, serif";
-    ctx.fillText("AURÉLIO.", width / 2, 220);
+    ctx.fillText(t("storyCard.canvasBrand"), width / 2, 220);
 
     ctx.fillStyle = "#857c72";
     ctx.font = "600 20px 'Manrope', -apple-system, sans-serif";
     ctx.letterSpacing = "6px";
-    ctx.fillText("VERDADE · DISCIPLINA · AUTOCONTROLE", width / 2, 275);
+    ctx.fillText(t("storyCard.canvasTagline"), width / 2, 275);
 
     // Decorative quote mark
     ctx.fillStyle = "rgba(201, 122, 62, 0.2)";
@@ -135,9 +137,9 @@ export function StoryCardModal({ open, onClose, text, author = "Aurélio", date 
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success("Card baixado com sucesso!");
+      toast.success(t("storyCard.downloadedToast"));
     } catch {
-      toast.error("Não foi possível gerar a imagem.");
+      toast.error(t("storyCard.downloadError"));
     } finally {
       setDownloading(false);
     }

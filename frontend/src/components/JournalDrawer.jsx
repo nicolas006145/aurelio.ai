@@ -3,8 +3,12 @@ import { Quote, PenLine, Trash2, X, Loader2, Share2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { StoryCardModal } from "@/components/StoryCardModal";
+import { useI18n } from "../i18n/I18nContext";
+
+const DATE_LOCALE = { pt: "pt-BR", en: "en-US", es: "es-ES" };
 
 export function JournalDrawer({ open, onClose, refreshKey }) {
+  const { t, language } = useI18n();
   const [entries, setEntries] = useState([]);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -57,12 +61,12 @@ export function JournalDrawer({ open, onClose, refreshKey }) {
           >
             <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-[var(--border)]">
               <div>
-                <div className="font-serif-display text-2xl font-semibold text-[var(--text-primary)]">Diário de reflexões</div>
+                <div className="font-serif-display text-2xl font-semibold text-[var(--text-primary)]">{t("journal.title")}</div>
                 <div className="text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">
-                  Frases de Aurélio e suas anotações
+                  {t("journal.subtitle")}
                 </div>
               </div>
-              <button data-testid="journal-close" onClick={onClose} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+              <button data-testid="journal-close" onClick={onClose} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]" aria-label={t("common.close")}>
                 <X size={20} />
               </button>
             </div>
@@ -73,12 +77,12 @@ export function JournalDrawer({ open, onClose, refreshKey }) {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 rows={3}
-                placeholder="O que ficou em você hoje? Escreva com honestidade…"
+                placeholder={t("journal.placeholder")}
                 className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-accent)] transition-colors"
               />
               <div className="mt-2 flex items-center justify-between">
                 <div className="flex gap-1.5">
-                  {[["all", "Tudo"], ["quote", "Frases"], ["note", "Anotações"]].map(([id, label]) => (
+                  {[["all", t("journal.tabsAll")], ["quote", t("journal.tabsQuotes")], ["note", t("journal.tabsNotes")]].map(([id, label]) => (
                     <button
                       key={id}
                       data-testid={`journal-tab-${id}`}
@@ -99,15 +103,15 @@ export function JournalDrawer({ open, onClose, refreshKey }) {
                   disabled={!note.trim() || saving}
                   className="flex items-center gap-1.5 rounded-full bg-[var(--terracotta)] text-[#0f0e0d] px-4 py-1.5 text-xs font-semibold disabled:opacity-40"
                 >
-                  {saving ? <Loader2 size={13} className="animate-spin" /> : <PenLine size={13} />} Anotar
+                  {saving ? <Loader2 size={13} className="animate-spin" /> : <PenLine size={13} />} {t("journal.addNote")}
                 </button>
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
               {visible.length === 0 && (
-                <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                  Nada guardado ainda. Quando uma frase de Aurélio te atingir, toque em “Guardar no diário”.
+                <p className="text-sm text-[var(--text-muted)] leading-relaxed whitespace-pre-wrap">
+                  {t("journal.empty")}
                 </p>
               )}
               {visible.map((e) => (
@@ -122,9 +126,9 @@ export function JournalDrawer({ open, onClose, refreshKey }) {
                 >
                   <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
                     {e.type === "quote" ? <Quote size={11} className="text-[var(--terracotta)]" /> : <PenLine size={11} />}
-                    {e.type === "quote" ? "Aurélio disse" : "Minha anotação"}
+                    {e.type === "quote" ? t("journal.aurelioSaid") : t("journal.myNote")}
                     <span className="ml-auto font-mono-jb normal-case tracking-normal">
-                      {new Date(e.created_at).toLocaleDateString("pt-BR")}
+                      {new Date(e.created_at).toLocaleDateString(DATE_LOCALE[language] || "pt-BR")}
                     </span>
                   </div>
                   <p
@@ -139,16 +143,16 @@ export function JournalDrawer({ open, onClose, refreshKey }) {
                       type="button"
                       onClick={() => setSharingEntry(e)}
                       className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--terracotta)] transition-colors"
-                      title="Gerar card para Stories"
+                      title={t("journal.generateStory")}
                     >
                       <Share2 size={12} />
-                      <span>Compartilhar Stories</span>
+                      <span>{t("journal.shareStory")}</span>
                     </button>
                     <button
                       data-testid="journal-entry-delete"
                       onClick={() => remove(e.id)}
                       className="text-[var(--text-muted)] hover:text-red-400 transition-colors p-1"
-                      aria-label="Apagar"
+                      aria-label={t("journal.delete")}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -161,7 +165,7 @@ export function JournalDrawer({ open, onClose, refreshKey }) {
             open={Boolean(sharingEntry)}
             onClose={() => setSharingEntry(null)}
             text={sharingEntry?.content}
-            author={sharingEntry?.type === "quote" ? "Aurélio" : "Minha reflexão"}
+            author={sharingEntry?.type === "quote" ? "Aurélio" : t("journal.myNote")}
             date={sharingEntry?.created_at}
           />
         </>
