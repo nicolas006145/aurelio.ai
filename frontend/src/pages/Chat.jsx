@@ -352,7 +352,7 @@ export default function Chat() {
   const discussReflection = () => {
     setReflectionOpen(false);
     newConversation();
-    send(`Sua reflexão de hoje foi: "${reflection.text}"\n\nQuero conversar sobre isso com honestidade.`);
+    send(t("chat.discussReflection", { text: reflection.text }));
   };
 
   const call = useVoiceCall({

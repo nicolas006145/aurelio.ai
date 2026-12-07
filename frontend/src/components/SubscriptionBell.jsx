@@ -1,62 +1,77 @@
 import { Bell } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useI18n } from "@/i18n/I18nContext";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 
-const NOTICE_CONFIG = {
-  expiring_soon: {
-    renderMessage: (n) => `Seu plano vence em ${n.days ?? "X"} dias.`,
-    ctaLabel: "Ver planos",
-    ctaPath: "/planos",
-  },
-  expired: {
-    renderMessage: () => "Seu plano venceu. Regularize para continuar usando os benefícios.",
-    ctaLabel: "Regularizar",
-    ctaPath: "/planos",
-  },
-  canceled: {
-    renderMessage: () => "Seu plano foi cancelado após 5 dias sem pagamento.",
-    ctaLabel: "Verificar",
-    ctaPath: "/meu-plano",
-  },
-  processing_payment: {
-    renderMessage: () => "Seu pagamento está em processamento.",
-    ctaLabel: "Renovar",
-    ctaPath: "/meu-plano",
-  },
-};
-
-function fallbackMessage(notice) {
-  if (notice?.type === "expiring_soon" || notice?.message?.includes?.("vence em")) {
-    const daysMatch = notice.message?.match?.(/(\d+)\s*dia/);
-    return `Seu plano vence em ${daysMatch?.[1] ?? "X"} dias.`;
-  }
-  if (notice?.type === "expired" || notice?.message?.includes?.("venceu")) {
-    return "Seu plano venceu. Regularize para continuar usando os benefícios.";
-  }
-  if (notice?.type === "canceled" || notice?.message?.includes?.("cancelado")) {
-    return "Seu plano foi cancelado após 5 dias sem pagamento.";
-  }
-  if (notice?.type === "processing_payment" || notice?.message?.includes?.("processamento")) {
-    return "Seu pagamento está em processamento.";
-  }
-  return notice?.message || "Atualização sobre o seu plano.";
+function buildNoticeConfig(t) {
+  return {
+    expiring_soon: {
+      renderMessage: (n) => t("subscription.expiringSoon", { days: n.days ?? "X" }),
+      ctaLabel: t("subscription.cta.viewPlans"),
+      ctaPath: "/planos",
+    },
+    expired: {
+      renderMessage: () => t("subscription.expired"),
+      ctaLabel: t("subscription.cta.regularize"),
+      ctaPath: "/planos",
+    },
+    canceled: {
+      renderMessage: () => t("subscription.canceled"),
+      ctaLabel: t("subscription.cta.check"),
+      ctaPath: "/meu-plano",
+    },
+    processing_payment: {
+      renderMessage: () => t("subscription.processing"),
+      ctaLabel: t("subscription.cta.renew"),
+      ctaPath: "/meu-plano",
+    },
+  };
 }
 
-function fallbackConfig(notice) {
-  const msg = fallbackMessage(notice);
-  if (msg.includes("vence em")) return NOTICE_CONFIG.expiring_soon;
-  if (msg.includes("venceu")) return NOTICE_CONFIG.expired;
-  if (msg.includes("cancelado")) return NOTICE_CONFIG.canceled;
-  if (msg.includes("processamento")) return NOTICE_CONFIG.processing_payment;
+// Backend notice messages come in pt-BR; derive a typed config from the known
+// type, falling back to string matching for legacy payloads.
+function fallbackConfig(t, notice) {
+  const msg = notice?.message || "";
+  if (notice?.type === "expiring_soon" || msg.includes("vence em")) {
+    const daysMatch = msg.match(/(\d+)\s*dia/);
+    return {
+      renderMessage: () => t("subscription.expiringSoon", { days: daysMatch?.[1] ?? "X" }),
+      ctaLabel: t("subscription.cta.viewPlans"),
+      ctaPath: "/planos",
+    };
+  }
+  if (notice?.type === "expired" || msg.includes("venceu")) {
+    return {
+      renderMessage: () => t("subscription.expired"),
+      ctaLabel: t("subscription.cta.regularize"),
+      ctaPath: "/planos",
+    };
+  }
+  if (notice?.type === "canceled" || msg.includes("cancelado")) {
+    return {
+      renderMessage: () => t("subscription.canceled"),
+      ctaLabel: t("subscription.cta.check"),
+      ctaPath: "/meu-plano",
+    };
+  }
+  if (notice?.type === "processing_payment" || msg.includes("processamento")) {
+    return {
+      renderMessage: () => t("subscription.processing"),
+      ctaLabel: t("subscription.cta.renew"),
+      ctaPath: "/meu-plano",
+    };
+  }
   return {
-    renderMessage: () => msg,
-    ctaLabel: "Ver planos",
+    renderMessage: () => msg || t("subscription.update"),
+    ctaLabel: t("subscription.cta.viewPlans"),
     ctaPath: "/planos",
   };
 }
 
 export function SubscriptionBell({ subscription, user }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  const NOTICE_CONFIG = buildNoticeConfig(t);
   const notices = subscription?.notices || user?.subscription?.notices || [];
   const hasUnread = notices.some((n) => !n.read);
   const sub = subscription || user?.subscription;
@@ -68,8 +83,8 @@ export function SubscriptionBell({ subscription, user }) {
         <button
           type="button"
           className="relative grid place-items-center h-8 w-8 rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--terracotta)] hover:border-[var(--border-accent)] transition-colors"
-          aria-label="Notificações do plano"
-          title="Notificações do plano"
+          aria-label={t("subscription.bellAria")}
+          title={t("subscription.bellAria")}
         >
           <Bell size={15} />
           {hasUnread && (
@@ -85,7 +100,7 @@ export function SubscriptionBell({ subscription, user }) {
         <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Bell size={14} className="text-[var(--terracotta)]" />
-            <span className="text-sm font-semibold text-[var(--text-primary)]">Avisos do plano</span>
+            <span className="text-sm font-semibold text-[var(--text-primary)]">{t("subscription.header")}</span>
           </div>
           {planName && (
             <span className="text-[10px] uppercase tracking-[0.18em] font-semibold text-[var(--terracotta)]">
@@ -96,14 +111,14 @@ export function SubscriptionBell({ subscription, user }) {
         <div className="max-h-80 overflow-y-auto">
           {notices.length === 0 ? (
             <div className="px-4 py-6 text-center">
-              <p className="text-sm text-[var(--text-secondary)] mb-1">Tudo certo por aqui.</p>
+              <p className="text-sm text-[var(--text-secondary)] mb-1">{t("subscription.allGood")}</p>
               <p className="text-xs text-[var(--text-muted)]">
-                Sem avisos sobre o seu plano no momento.
+                {t("subscription.noNotices")}
               </p>
             </div>
           ) : (
             notices.map((notice, idx) => {
-              const typeConfig = NOTICE_CONFIG[notice.type] || fallbackConfig(notice);
+              const typeConfig = NOTICE_CONFIG[notice.type] || fallbackConfig(t, notice);
               const message = typeConfig.renderMessage(notice);
               return (
                 <div
@@ -140,7 +155,7 @@ export function SubscriptionBell({ subscription, user }) {
             onClick={() => navigate("/meu-plano")}
             className="w-full text-center text-xs text-[var(--text-muted)] hover:text-[var(--terracotta)] transition-colors"
           >
-            Gerenciar meu plano →
+            {t("subscription.manage")}
           </button>
         </div>
       </PopoverContent>

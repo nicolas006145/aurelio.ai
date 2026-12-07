@@ -85,7 +85,7 @@ function detectBrowserLanguage() {
       if (LANG_ALIASES[short]) return LANG_ALIASES[short];
     }
   } catch {}
-  return "pt";
+  return "en";
 }
 
 function get(obj, path, fallback) {
@@ -110,7 +110,7 @@ function interpolate(str, vars) {
   return out;
 }
 
-function translate(locale, code, key, vars) {
+function translate(locale, key, vars) {
   const dict = LOCALES[locale] || LOCALES.pt;
   const fallbackDict = LOCALES.pt;
   let value = get(dict, key, undefined);
@@ -153,14 +153,11 @@ export function I18nProvider({ children }) {
     }
   }, []);
 
-  const t = useCallback(
-    (key, vars) => translate(language, SUPPORTED_LANGUAGES.find((l) => l.code === language)?.label || "pt", key, vars),
-    [language]
-  );
+  const t = useCallback((key, vars) => translate(language, key, vars), [language]);
 
   const translateArray = useCallback(
     (key, vars) => {
-      const val = translate(language, "pt", key, vars);
+      const val = translate(language, key, vars);
       return Array.isArray(val) ? val : [val];
     },
     [language]

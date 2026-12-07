@@ -1,14 +1,23 @@
 import { API } from "@/lib/api";
+import { getCurrentLanguage } from "@/i18n/I18nContext";
 
 function authHeaders(extra = {}) {
   const token = localStorage.getItem("aurelio_token");
   return { Authorization: `Bearer ${token}`, ...extra };
 }
 
+// Backend reads the chat language from the "Aurelio-Language" header (see server.py).
+const LANG_HEADERS = { pt: "pt-BR", en: "en", es: "es" };
+
+function langHeaders() {
+  const code = getCurrentLanguage();
+  return { "Aurelio-Language": LANG_HEADERS[code] || code };
+}
+
 export async function openChatStream(convId, message) {
   return fetch(`${API}/conversations/${convId}/chat`, {
     method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
+    headers: authHeaders({ "Content-Type": "application/json", ...langHeaders() }),
     body: JSON.stringify({ message }),
   });
 }
@@ -16,7 +25,7 @@ export async function openChatStream(convId, message) {
 export async function startChatTurn(convId, message) {
   const res = await fetch(`${API}/conversations/${convId}/chat/start`, {
     method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
+    headers: authHeaders({ "Content-Type": "application/json", ...langHeaders() }),
     body: JSON.stringify({ message }),
     keepalive: message.length < 12000,
   });
