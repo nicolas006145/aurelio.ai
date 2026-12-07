@@ -125,11 +125,123 @@ LANG_ALIASES = {
 
 LANG_TO_STT = {"pt": "pt", "en": "en", "es": "es"}
 
+# Instrução de idioma: o idioma da ÚLTIMA mensagem do usuário manda, ignorando o
+# idioma do histórico. O idioma da interface só entra como padrão quando a
+# mensagem é curta/ambígua demais para detectar (ex.: "ok", "?", emoji).
 LANG_INSTRUCTIONS = {
-    "pt": "Responda SEMPRE em português do Brasil (pt-BR). Escreva de forma natural, com acentuação correta.",
-    "en": "Always respond in English (en-US). Write naturally.",
-    "es": "Responde SIEMPRE en español (es). Escribe de forma natural.",
+    "pt": "REGRA DE IDIOMA (prioritária sobre o histórico e sobre qualquer instrução anterior): responda SEMPRE no mesmo idioma da ÚLTIMA mensagem do usuário. Se o usuário mudar de idioma no meio da conversa, mude imediatamente, sem comentar a mudança. Ignore o idioma das mensagens anteriores do histórico — siga apenas a última mensagem do usuário. Se não for possível identificar o idioma (ex.: \"ok\", \"?\", emoji), responda em português do Brasil (pt-BR), com acentuação correta. Nunca traduza a mensagem do usuário.",
+    "en": "LANGUAGE RULE (takes priority over the conversation history and any earlier instruction): always reply in the SAME language as the user's LAST message. If the user switches language mid-conversation, switch immediately, without commenting on the change. Ignore the language of earlier messages in the history — follow only the user's last message. If you cannot identify the message language (e.g. \"ok\", \"?\", emoji), reply in English (en-US). Never translate the user's message.",
+    "es": "REGLA DE IDIOMA (prioritaria sobre el historial y sobre cualquier instrucción anterior): responde SIEMPRE en el MISMO idioma que el ÚLTIMO mensaje del usuario. Si el usuario cambia de idioma durante la conversación, cambia inmediatamente, sin comentar el cambio. Ignora el idioma de los mensajes anteriores del historial — sigue solo el último mensaje del usuario. Si no puedes identificar el idioma (p. ej. \"ok\", \"?\", emoji), responde en español (es). Nunca traduzcas el mensaje del usuario.",
 }
+
+# Saudações curtas e inequívocas por idioma. Entram ANTES da regra de "mensagem
+# muito curta → fallback", para que "Oi"→pt, "Hola"→es e "Hello"→en funcionem
+# mesmo com a interface em outro idioma.
+_LANG_GREETINGS = {
+    "pt": ("oi", "olá", "ola", "opa", "e aí", "e ai", "eai", "bom dia", "boa tarde", "boa noite", "tudo bem", "beleza", "falou"),
+    "en": ("hi", "hey", "hello", "yo", "howdy", "good morning", "good afternoon", "good evening", "how are you"),
+    "es": ("hola", "buenas", "buenos días", "buenos dias", "buenas tardes", "buenas noches", "qué tal", "que tal"),
+}
+
+# Palavras/gatilhos para detecção leve de idioma (sem dependências externas).
+_LANG_MARKERS = {
+    "pt": {
+        "palavras": {"oi", "olá", "ola", "obrigado", "obrigada", "por favor", "porfavor", "sim", "não", "nao",
+                     "talvez", "sempre", "nunca", "tudo", "você", "voce", "vocês", "voces", "nós", "nos",
+                     "eles", "elas", "aqui", "agora", "hoje", "ontem", "amanhã", "amanha", "porque", "por que",
+                     "quando", "onde", "como", "quem", "qual", "quais", "muito", "pouco", "grande", "pequeno",
+                     "bom", "mau", "feliz", "triste", "medo", "vida", "tempo", "trabalho", "estudo",
+                     "pessoa", "coisa", "dia", "noite", "manhã", "manha", "tarde", "casa", "família", "familia",
+                     "conversa", "ajuda", "problema", "solução", "solucao", "pensamento", "sentimento",
+                     "estoicismo", "marco", "aurelio", "aurélio", "sêneca", "seneca", "epicteto", "epicuro"},
+        "acentos": {"ã", "õ", "á", "à", "â", "ä", "é", "ê", "ë", "í", "î", "ó", "ô", "ö", "ú", "û", "ç"},
+    },
+    "en": {
+        "palavras": {"hi", "hello", "hey", "thanks", "thank you", "please", "yes", "no", "maybe", "always",
+                     "never", "everything", "nothing", "you", "your", "they", "them", "here", "now", "today",
+                     "yesterday", "tomorrow", "because", "when", "where", "how", "who", "what", "which",
+                     "much", "little", "big", "small", "good", "bad", "happy", "sad", "fear", "life", "time",
+                     "work", "study", "person", "thing", "day", "night", "morning", "evening", "home",
+                     "family", "conversation", "help", "problem", "solution", "thought", "feeling",
+                     "stoicism", "marcus", "aurelius", "seneca", "epictetus", "epicurus", "i", "me", "my",
+                     "we", "us", "our", "he", "she", "it", "is", "are", "was", "were", "have", "has", "had",
+                     "do", "does", "did", "will", "would", "can", "could", "should", "must"},
+        "acentos": set(),
+    },
+    "es": {
+        "palavras": {"hola", "adiós", "adios", "gracias", "por favor", "porfavor", "sí", "si", "no", "tal vez",
+                     "siempre", "nunca", "todo", "nada", "tú", "tu", "usted", "ustedes", "ellos", "ellas",
+                     "aquí", "aqui", "ahora", "hoy", "ayer", "mañana", "manana", "porque", "por qué", "cuando",
+                     "dónde", "donde", "cómo", "como", "quién", "quien", "qué", "que", "cuál", "cual",
+                     "muy", "poco", "grande", "pequeño", "pequeno", "bueno", "malo", "feliz", "triste",
+                     "miedo", "vida", "tiempo", "trabajo", "estudio", "persona", "cosa", "día", "dia",
+                     "noche", "mañana", "tarde", "casa", "familia", "conversación", "conversacion", "ayuda",
+                     "problema", "solución", "solucion", "pensamiento", "sentimiento", "estoicismo",
+                     "marco", "aurelio", "séneca", "seneca", "epicteto", "epicuro", "yo", "mi", "nosotros",
+                     "él", "el", "ella", "son", "es", "son", "está", "esta", "están", "estan", "tener",
+                     "tiene", "tengo", "ser", "soy", "eres", "hacer", "hago", "hace"},
+        "acentos": {"á", "é", "í", "ó", "ú", "ñ", "¿", "¡"},
+    },
+}
+
+
+def detect_language(text: str, fallback: str = "pt") -> str:
+    """Detecta o idioma de um texto (pt/en/es) por heurística leve.
+
+    Útil para escolher voz/TTS no idioma real da resposta, sem bloquear o
+    streaming. Quando a mensagem é muito curta/ambígua, retorna o fallback.
+    """
+    if not text:
+        return fallback
+    t = unicodedata.normalize("NFC", text.lower())
+    words = re.findall(r"[a-záàâãäéèêëíìîïóòôõöúùûüñç]+", t)
+    if not words:
+        return fallback
+
+    word_set = set(words)
+
+    # Saudações curtas e inequívocas (ex.: "Oi"→pt, "Hola"→es, "Hello"→en)
+    # vencem o fallback de mensagem curta.
+    for lang in ("es", "en", "pt"):
+        for g in _LANG_GREETINGS.get(lang, ()):
+            if (" " in g and g in t) or (" " not in g and g in word_set):
+                return lang
+
+    # Mensagens muito curtas e ambíguas (ex.: "ok", "?") usam o fallback.
+    if len(words) == 1 and len(words[0]) <= 2:
+        return fallback
+
+    scores = {}
+    for lang, markers in _LANG_MARKERS.items():
+        score = 0
+        for w in markers["palavras"]:
+            if " " in w:
+                # Frases multi-palavra: verifica substring.
+                if w in t:
+                    score += 1
+            else:
+                # Palavra única: correspondência exata.
+                if w in word_set:
+                    score += 1
+        if markers["acentos"]:
+            for ch in markers["acentos"]:
+                if ch in t:
+                    score += 0.5
+        scores[lang] = score
+
+    # Se a pontuação máxima for zero, usa fallback.
+    best_score = max(scores.values())
+    if best_score <= 0:
+        return fallback
+
+    # Em caso de empate, desempata pela ordem: o idioma com mais palavras
+    # exclusivas vence. Se ainda empatar, usa o fallback.
+    best_lang = fallback
+    for lang in ("pt", "en", "es"):
+        if scores.get(lang, 0) == best_score:
+            best_lang = lang
+            break
+    return best_lang
 
 
 def normalize_language(raw) -> str:
@@ -2107,8 +2219,6 @@ def build_system(prior: list, mode: str, voice_id: str = DEFAULT_VOICE_ID, langu
     system = build_system_prompt_by_id(voice_id)
     if mode == "voice":
         system += VOICE_MODE_PROMPT
-    lang = normalize_language(language)
-    system += "\n\n" + LANG_INSTRUCTIONS.get(lang, LANG_INSTRUCTIONS["pt"])
 
     trimmed = prior[-_MAX_CONTEXT_MESSAGES:] if len(prior) > _MAX_CONTEXT_MESSAGES else prior
     transcript_lines = []
@@ -2124,7 +2234,12 @@ def build_system(prior: list, mode: str, voice_id: str = DEFAULT_VOICE_ID, langu
         transcript_lines.insert(0, line)
 
     if transcript_lines:
-        system += "\n\nHistórico da conversa até aqui (mais recente primeiro resumido para contexto):\n" + "\n".join(transcript_lines)
+        system += "\n\nHistórico da conversa até aqui:\n" + "\n".join(transcript_lines)
+
+    # A regra de idioma vai por ÚLTIMO, depois do histórico, para ter prioridade
+    # e impedir que conversas antigas em outro idioma "prendam" o modelo nele.
+    lang = normalize_language(language)
+    system += "\n\n" + LANG_INSTRUCTIONS.get(lang, LANG_INSTRUCTIONS["pt"])
     return system
 
 
@@ -2170,14 +2285,23 @@ async def generate_reply(conversation_id: str, message_id: str, user_text: str, 
         await db.conversations.update_one({"id": conversation_id}, {"$set": {"updated_at": now_iso()}})
     else:
         state["error"] = True
+        # Detecta o idioma da mensagem do usuário para a mensagem de erro.
+        user_lang = detect_language(user_text, language)
+        err = {
+            "pt": "Desculpe, tive um problema para responder agora. Tente novamente.",
+            "en": "Sorry, I had trouble answering right now. Please try again.",
+            "es": "Lo siento, tuve problemas para responder ahora. Inténtalo de nuevo.",
+        }.get(user_lang, "Desculpe, tive um problema para responder agora. Tente novamente.")
         await db.messages.update_one(
             {"id": message_id},
-            {"$set": {"content": "Desculpe, tive um problema para responder agora. Tente novamente.", "status": "error"}},
+            {"$set": {"content": err, "status": "error"}},
         )
     state["done"] = True
 
     if not state["error"] and mode == "text":
-        asyncio.create_task(_prewarm_audio(full, voice_id, language))
+        # TTS usa o idioma REAL da resposta, não o da interface.
+        reply_lang = detect_language(full, language)
+        asyncio.create_task(_prewarm_audio(full, voice_id, reply_lang))
     if len(prior) == 0:
         asyncio.create_task(classify_theme(conversation_id, user_text))
 
@@ -2417,7 +2541,9 @@ async def voice_turn(conversation_id: str, request: Request, audio: UploadFile =
         raise HTTPException(status_code=500, detail="Mentor não conseguiu responder agora")
     reply = state["content"].strip()
     try:
-        await _synth_cached(reply, vc["id"], language)
+        # Voz no idioma REAL da resposta (não o da interface).
+        reply_lang = detect_language(reply, language)
+        await _synth_cached(reply, vc["id"], reply_lang)
     except Exception:
         logger.exception("voice TTS prewarm failed")
     return {
@@ -2603,7 +2729,9 @@ async def message_audio(message_id: str, request: Request, lang: Optional[str] =
     if not msg:
         raise HTTPException(status_code=404, detail="Mensagem não encontrada")
     await owned_conversation(msg["conversation_id"], user)
-    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
+    interface_lang = normalize_language(lang or request.headers.get("Aurelio-Language"))
+    # Voz/TTS no idioma REAL da resposta, não o da interface.
+    language = detect_language(msg.get("content", ""), interface_lang)
     try:
         vc = await get_user_voice_config(user["id"])
         return audio_response(await _synth_cached(msg["content"], vc["id"], language))
@@ -2618,7 +2746,8 @@ async def message_audio_stream(message_id: str, request: Request, lang: Optional
     if not msg:
         raise HTTPException(status_code=404, detail="Mensagem não encontrada")
     await owned_conversation(msg["conversation_id"], user)
-    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
+    interface_lang = normalize_language(lang or request.headers.get("Aurelio-Language"))
+    language = detect_language(msg.get("content", ""), interface_lang)
     text = clean_for_tts(msg.get("content", ""), language)
     if not text:
         raise HTTPException(status_code=400, detail="Sem texto para sintetizar")
