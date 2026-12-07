@@ -12,6 +12,7 @@ import uuid
 import asyncio
 import hashlib
 import logging
+import unicodedata
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -1054,21 +1055,110 @@ _ABBREV_PT = {
     r"\bjá\b": "já", r"\bnao\b": "não", r"\bsim\b": "sim",
 }
 
-def clean_for_tts(text: str) -> str:
-    text = re.sub(r"https?://\S+", "", text)
-    text = re.sub(r"`{1,3}[^`]*`{1,3}", "", text)
-    text = re.sub(r"[*_#>~|\[\]]", "", text)
-    text = text.replace("/", " ou ")
-    text = re.sub(r"(\d+)\s*[-–]\s*(\d+)", r"\1 a \2", text)
-    text = text.replace(";", ".")
-    text = re.sub(r"\s*[–—]\s*", " — ", text)
-    for patt, repl in _ABBREV_PT.items():
+_ABBREV_EN = {
+    r"\bpls\b": "please", r"\bplz\b": "please", r"\bthx\b": "thanks",
+    r"\bty\b": "thank you", r"\bu\b": "you", r"\br\b": "are",
+}
+
+_ABBREV_ES = {
+    r"\bxq\b": "porque", r"\bqn\b": "quién", r"\bd\b": "de", r"\bsaludos\b": "saludos",
+}
+
+_ABBREV_BY_LANG = {"pt": _ABBREV_PT, "en": _ABBREV_EN, "es": _ABBREV_ES}
+
+# Words the TTS engine tends to mispronounce when accents are dropped by the LLM.
+# Applied only to the text sent to the voice engine — never to the on-screen text.
+_PRONUNCIATION = {
+    "pt": [
+        (r"\bMarco Aurelio\b", "Marco Aurélio"),
+        (r"\bMarcus Aurelius\b", "Marco Aurélio"),
+        (r"\bAurelio\b", "Aurélio"),
+    ],
+    "en": [
+        (r"\bMarco Aurelio\b", "Marcus Aurelius"),
+    ],
+    "es": [
+        (r"\bMarco Aurelio\b", "Marco Aurelio"),
+    ],
+}
+
+# How to vocalize a slash for each language (a pause word instead of reading "/").
+_SLASH_WORD = {"pt": " ou ", "en": " or ", "es": " o "}
+_RANGE_WORD = {"pt": " a ", "en": " to ", "es": " a "}
+
+# Emojis, pictographs and assorted symbols that must not reach the TTS engine.
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F1E6-\U0001F1FF"  # regional indicators (flags)
+    "\U0001F300-\U0001FAFF"  # pictographs, emoticons, transport, supplemental symbols
+    "\U00002600-\U000027BF"  # misc symbols + dingbats
+    "\U00002B00-\U00002BFF"  # misc symbols and arrows
+    "\U00002190-\U000021FF"  # arrows
+    "\U0000FE00-\U0000FE0F"  # variation selectors
+    "\u200d\u20e3\u2122\u2139\u3030\u303d\u203c\u2049"
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def clean_for_tts(text: str, lang: str = "pt") -> str:
+    """Normalize text for the voice engine, aware of the interface language.
+
+    Removes markdown, links, code, emojis and stray symbols, expands chat
+    abbreviations in the right language and normalizes whitespace/UTF-8 accents.
+    The displayed text is never touched — only the string sent to the TTS.
+    """
+    lang = lang if lang in ("pt", "en", "es") else "pt"
+    if not text:
+        return ""
+
+    # Guarantee accent-safe UTF-8 (composed form).
+    text = unicodedata.normalize("NFC", text)
+
+    # Code blocks / inline code.
+    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
+    text = re.sub(r"`[^`]*`", " ", text)
+    # Images (drop entirely) and links (keep the visible label).
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    # Raw URLs and bare domains.
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"\bwww\.\S+", " ", text)
+
+    # Line-level markdown: headings, blockquotes, list markers, horizontal rules.
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}[ \t]*", "", text)
+    text = re.sub(r"(?m)^\s{0,3}>[ \t]?", "", text)
+    text = re.sub(r"(?m)^\s{0,3}(?:[-*+]|\d+[.)])[ \t]+", "", text)
+    text = re.sub(r"(?m)^\s{0,3}(?:[-*_])(?:\s*[-*_]){2,}\s*$", " ", text)
+
+    # Leftover markdown/symbol characters become spaces (never glue words together).
+    text = re.sub(r"[*_~`#>|\[\]{}]", " ", text)
+
+    # Emojis and pictographs.
+    text = _EMOJI_RE.sub(" ", text)
+
+    # Language-specific chat abbreviation expansion.
+    for patt, repl in _ABBREV_BY_LANG[lang].items():
         text = re.sub(patt, repl, text, flags=re.IGNORECASE)
+
+    # Pronunciation fixes for the voice engine only.
+    for patt, repl in _PRONUNCIATION.get(lang, []):
+        text = re.sub(patt, repl, text)
+
+    # Slash and numeric ranges.
+    text = re.sub(r"\s*/\s*", _SLASH_WORD[lang], text)
+    text = re.sub(r"(\d+)\s*[-–]\s*(\d+)", lambda m: m.group(1) + _RANGE_WORD[lang] + m.group(2), text)
+    text = text.replace(";", ".")
+    text = re.sub(r"\s*[–—]\s*", ", ", text)
+
+    # Punctuation tidy-up.
     text = re.sub(r"([!?])\1+", r"\1", text)
     text = re.sub(r"\.{4,}", "...", text)
     text = re.sub(r"\"(.{1,80})\"", r"\1", text)
     text = re.sub(r"\s+([,.;:!?])", r"\1", text)
     text = re.sub(r"([,.;:!?])(?=[^\s\d])", r"\1 ", text)
+
+    # Normalize all whitespace and line breaks.
     text = re.sub(r"\s+", " ", text).strip()
     return text[:3800]
 
@@ -1245,6 +1335,7 @@ class ChatInput(BaseModel):
 class TTSInput(BaseModel):
     text: str
     voice_id: Optional[str] = None
+    lang: Optional[str] = None
 
 
 class ThemeInput(BaseModel):
@@ -2086,7 +2177,7 @@ async def generate_reply(conversation_id: str, message_id: str, user_text: str, 
     state["done"] = True
 
     if not state["error"] and mode == "text":
-        asyncio.create_task(_prewarm_audio(full, voice_id))
+        asyncio.create_task(_prewarm_audio(full, voice_id, language))
     if len(prior) == 0:
         asyncio.create_task(classify_theme(conversation_id, user_text))
 
@@ -2326,7 +2417,7 @@ async def voice_turn(conversation_id: str, request: Request, audio: UploadFile =
         raise HTTPException(status_code=500, detail="Mentor não conseguiu responder agora")
     reply = state["content"].strip()
     try:
-        await _synth_cached(reply, vc["id"])
+        await _synth_cached(reply, vc["id"], language)
     except Exception:
         logger.exception("voice TTS prewarm failed")
     return {
@@ -2345,17 +2436,17 @@ DEMO_LINE = (
 )
 
 
-def tts_key(text: str, voice_id: str) -> str:
+def tts_key(text: str, voice_id: str, lang: str = "pt") -> str:
     vc = get_voice_config(voice_id)
-    return hashlib.sha256(f"{text}|{vc['voice']}|{vc['speed']}|{TTS_MODEL}|mp3".encode()).hexdigest()
+    return hashlib.sha256(f"{lang}|{text}|{vc['voice']}|{vc['speed']}|{TTS_MODEL}|mp3".encode()).hexdigest()
 
 
-async def _synth_cached(text: str, voice_id: str = DEFAULT_VOICE_ID) -> bytes:
-    text = clean_for_tts(text)
+async def _synth_cached(text: str, voice_id: str = DEFAULT_VOICE_ID, lang: str = "pt") -> bytes:
+    text = clean_for_tts(text, lang)
     if not text:
         raise ValueError("Texto vazio")
     vc = get_voice_config(voice_id)
-    key = tts_key(text, voice_id)
+    key = tts_key(text, voice_id, lang)
     cached = await db.tts_cache.find_one({"key": key}, {"_id": 0, "audio": 1})
     if cached:
         return bytes(cached["audio"])
@@ -2368,9 +2459,9 @@ async def _synth_cached(text: str, voice_id: str = DEFAULT_VOICE_ID) -> bytes:
     return audio
 
 
-async def _prewarm_audio(text: str, voice_id: str = DEFAULT_VOICE_ID):
+async def _prewarm_audio(text: str, voice_id: str = DEFAULT_VOICE_ID, lang: str = "pt"):
     try:
-        await _synth_cached(text, voice_id)
+        await _synth_cached(text, voice_id, lang)
     except Exception:
         logger.exception("TTS prewarm failed")
 
@@ -2380,82 +2471,62 @@ def audio_response(audio: bytes) -> Response:
 
 
 @api_router.get("/tts/demo")
-async def tts_demo(voice_id: str = DEFAULT_VOICE_ID, lang: str = "pt", text: Optional[str] = None):
+async def tts_demo(request: Request, voice_id: str = DEFAULT_VOICE_ID, lang: str = "pt", text: Optional[str] = None):
     try:
         vid = voice_id if voice_id in AVAILABLE_VOICES else DEFAULT_VOICE_ID
+        language = normalize_language(lang or request.headers.get("Aurelio-Language"))
         sample = text.strip() if (text and text.strip()) else DEMO_LINE
-        return audio_response(await _synth_cached(sample, vid))
+        return audio_response(await _synth_cached(sample, vid, language))
     except Exception as e:
         logger.exception("TTS demo error")
         raise HTTPException(status_code=500, detail=f"Falha na síntese de voz: {e}")
 
 
 @api_router.post("/tts")
-async def tts(data: TTSInput, user: dict = Depends(get_current_user)):
-    if not clean_for_tts(data.text):
+async def tts(data: TTSInput, request: Request, user: dict = Depends(get_current_user)):
+    language = normalize_language(data.lang or request.headers.get("Aurelio-Language"))
+    if not clean_for_tts(data.text, language):
         raise HTTPException(status_code=400, detail="Texto vazio")
     try:
         vid = data.voice_id if data.voice_id in AVAILABLE_VOICES else (await get_user_voice_config(user["id"]))["id"]
-        return audio_response(await _synth_cached(data.text, vid))
+        return audio_response(await _synth_cached(data.text, vid, language))
     except Exception as e:
         logger.exception("TTS error")
         raise HTTPException(status_code=500, detail=f"Falha na síntese de voz: {e}")
 
 
 @api_router.get("/messages/{message_id}/audio")
-async def message_audio(message_id: str, user: dict = Depends(get_current_user)):
+async def message_audio(message_id: str, request: Request, lang: Optional[str] = None, user: dict = Depends(get_current_user)):
     msg = await db.messages.find_one({"id": message_id, "role": "assistant", "status": "done"}, {"_id": 0})
     if not msg:
         raise HTTPException(status_code=404, detail="Mensagem não encontrada")
     await owned_conversation(msg["conversation_id"], user)
+    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
     try:
         vc = await get_user_voice_config(user["id"])
-        return audio_response(await _synth_cached(msg["content"], vc["id"]))
+        return audio_response(await _synth_cached(msg["content"], vc["id"], language))
     except Exception as e:
         logger.exception("TTS error")
         raise HTTPException(status_code=500, detail=f"Falha na síntese de voz: {e}")
 
 
 @api_router.get("/messages/{message_id}/audio/stream")
-async def message_audio_stream(message_id: str, user: dict = Depends(get_current_user)):
+async def message_audio_stream(message_id: str, request: Request, lang: Optional[str] = None, user: dict = Depends(get_current_user)):
     msg = await db.messages.find_one({"id": message_id, "role": "assistant"}, {"_id": 0})
     if not msg:
         raise HTTPException(status_code=404, detail="Mensagem não encontrada")
     await owned_conversation(msg["conversation_id"], user)
-    text = clean_for_tts(msg.get("content", ""))
+    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
+    text = clean_for_tts(msg.get("content", ""), language)
     if not text:
         raise HTTPException(status_code=400, detail="Sem texto para sintetizar")
     vc = await get_user_voice_config(user["id"])
-    key = tts_key(text, vc["id"])
+    key = tts_key(text, vc["id"], language)
     cached = await db.tts_cache.find_one({"key": key}, {"_id": 0, "audio": 1})
     if cached:
         return audio_response(bytes(cached["audio"]))
     try:
-        audio_iter = _tts.generate_speech_streaming(
-            text=text, model=TTS_MODEL, voice=vc["voice"], speed=vc["speed"], response_format="mp3",
-        )
-    except Exception:
-        audio_iter = None
-
-    if audio_iter:
-        chunks = []
-        async def stream_and_cache():
-            async for chunk in audio_iter:
-                chunks.append(chunk)
-                yield chunk
-            audio_bytes = b"".join(chunks)
-            try:
-                await db.tts_cache.update_one(
-                    {"key": key}, {"$set": {"audio": Binary(audio_bytes), "created_at": now_iso()}}, upsert=True
-                )
-            except Exception:
-                pass
-        return StreamingResponse(
-            stream_and_cache(), media_type="audio/mpeg",
-            headers={"Cache-Control": "private, max-age=86400"},
-        )
-    try:
-        return audio_response(await _synth_cached(msg["content"], vc["id"]))
+        return audio_response(await _synth_cached(msg["content"], vc["id"], language))
     except Exception as e:
         logger.exception("TTS stream fallback error")
         raise HTTPException(status_code=500, detail=f"Falha na voz: {e}")
@@ -2495,7 +2566,7 @@ async def get_or_create_reflection() -> dict:
     try:
         llm = make_llm(f"reflection-{date_key}", REFLECTION_SYSTEM_PROMPT)
         text = (await llm.send_message(UserMessage(text=REFLECTION_PROMPT.format(date=pretty, theme=theme)))).strip()
-        text = clean_for_tts(text) if "*" in text or "#" in text else text
+        text = clean_for_tts(text, "pt") if "*" in text or "#" in text else text
     except Exception:
         logger.exception("reflection generation failed")
         text = ("Você já sabe o que precisa fazer hoje. O que falta não é clareza, é coragem. "
@@ -2511,11 +2582,12 @@ async def reflection_today(user: dict = Depends(get_current_user)):
 
 
 @api_router.get("/reflection/today/audio")
-async def reflection_today_audio(user: dict = Depends(get_current_user)):
+async def reflection_today_audio(request: Request, lang: Optional[str] = None, user: dict = Depends(get_current_user)):
     doc = await get_or_create_reflection()
+    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
     try:
         vc = await get_user_voice_config(user["id"])
-        return audio_response(await _synth_cached(doc["text"], vc["id"]))
+        return audio_response(await _synth_cached(doc["text"], vc["id"], language))
     except Exception as e:
         logger.exception("reflection TTS error")
         raise HTTPException(status_code=500, detail=f"Falha na síntese de voz: {e}")
