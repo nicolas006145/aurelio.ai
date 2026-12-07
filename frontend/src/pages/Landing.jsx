@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Volume2, Loader2, ArrowRight, Anchor, Compass, Flame, Shield, Square } from "lucide-react";
@@ -18,12 +19,17 @@ export default function Landing() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { theme, toggle } = useTheme();
-  const { speak, playingId, loadingId } = useTTS();
+  const { speak, playingId, loadingId, prefetchDemo } = useTTS();
   const { t, language } = useI18n();
 
   const start = () => navigate(user ? "/chat" : "/auth");
 
   const DEMO_LINE = t("landing.demoLine");
+
+  // Pré-carrega a amostra de voz do idioma atual para tocar instantaneamente.
+  useEffect(() => {
+    prefetchDemo(DEMO_LINE);
+  }, [DEMO_LINE, prefetchDemo]);
 
   const PILLARS = [
     { icon: Shield, titleKey: "landing.pillars.responsibility.title", textKey: "landing.pillars.responsibility.text" },

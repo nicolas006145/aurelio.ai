@@ -55,7 +55,12 @@ function MessageBubble({ message, onSpeak, onSaveQuote, isPlaying, isLoading, pe
         <div className="flex items-center gap-4 pt-1 flex-wrap">
           <button
             data-testid="aurelio-tts-play-button"
-            onClick={() => onSpeak(message.id, message.content, { url: `/messages/${message.id}/audio` })}
+            onClick={() =>
+              onSpeak(message.id, message.content, {
+                url: `/messages/${message.id}/audio/stream`,
+                stream: true,
+              })
+            }
             className="flex items-center gap-2 text-xs text-[var(--text-muted)] hover:text-[var(--terracotta)] transition-colors"
           >
             {isLoading ? (

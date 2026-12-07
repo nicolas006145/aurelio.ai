@@ -63,7 +63,7 @@ AVAILABLE_VOICES = {
         "id": "male_mature",
         "label": "Aurélio — voz masculina madura",
         "voice": "onyx",
-        "speed": 0.90,
+        "speed": 0.98,
         "gender": "male",
         "persona_name": "Aurélio",
         "description": "Voz grave, madura e serena. Ideal para quem prefere um mentor estoico.",
@@ -72,7 +72,7 @@ AVAILABLE_VOICES = {
         "id": "female_serene",
         "label": "Clara — voz feminina serena",
         "voice": "shimmer",
-        "speed": 0.94,
+        "speed": 1.0,
         "gender": "female",
         "persona_name": "Clara",
         "description": "Voz suave, acolhedora e serena. Ideal para quem prefere uma mentora feminina.",
@@ -81,7 +81,7 @@ AVAILABLE_VOICES = {
         "id": "female_warm",
         "label": "Lua — voz feminina calorosa",
         "voice": "nova",
-        "speed": 0.93,
+        "speed": 1.0,
         "gender": "female",
         "persona_name": "Lua",
         "description": "Voz calorosa, firme e encorajadora. Perfeita para uma abordagem firme mas afetuosa.",
@@ -90,7 +90,7 @@ AVAILABLE_VOICES = {
         "id": "male_confident",
         "label": "Marco — voz masculina confiante",
         "voice": "echo",
-        "speed": 0.88,
+        "speed": 0.97,
         "gender": "male",
         "persona_name": "Marco",
         "description": "Voz profunda, confiante e direta. Para quem gosta de firmeza com serenidade.",
@@ -99,7 +99,7 @@ AVAILABLE_VOICES = {
         "id": "female_analytical",
         "label": "Sofia — voz feminina analítica",
         "voice": "alloy",
-        "speed": 0.95,
+        "speed": 1.0,
         "gender": "female",
         "persona_name": "Sofia",
         "description": "Abordagem lógica e estruturada. Desconstruo falácias e vieses com calma, para você enxergar o que é real e o que é ruído mental.",
@@ -108,7 +108,7 @@ AVAILABLE_VOICES = {
         "id": "male_action",
         "label": "Rafael — voz masculina de ação",
         "voice": "fable",
-        "speed": 0.98,
+        "speed": 1.02,
         "gender": "male",
         "persona_name": "Rafael",
         "description": "Reto e focado em ação. Eu não te dou esperanças vazias — te dou o próximo passo para sair do lugar, hoje.",
@@ -2428,30 +2428,76 @@ async def voice_turn(conversation_id: str, request: Request, audio: UploadFile =
 
 # ---------------------------------------------------------------- TTS
 _tts = OpenAITextToSpeech(api_key=EMERGENT_LLM_KEY)
-TTS_MODEL = "tts-1-hd"
+# Modelo de menor latência para voz em tempo real (chat/chamada); a amostra da
+# landing usa o modelo de maior qualidade (tts-1-hd), pré-gerado e cacheado.
+TTS_MODEL = "tts-1"
+TTS_MODEL_DEMO = "tts-1-hd"
 
 DEMO_LINE = (
     "Você não precisa de mais motivação. Precisa de honestidade... "
     "Pare de fugir do que você já sabe que precisa encarar — e comece hoje. Mesmo com medo."
 )
+# Amostra curta por idioma, pré-gerada no startup para tocar instantaneamente.
+DEMO_LINES = {
+    "pt": DEMO_LINE,
+    "en": (
+        "You do not need more motivation. You need honesty... "
+        "Stop running from what you already know you must face — and start today. Even with fear."
+    ),
+    "es": (
+        "No necesitas más motivación. Necesitas honestidad... "
+        "Deja de huir de lo que ya sabes que tienes que enfrentar — y empieza hoy. Aunque sea con miedo."
+    ),
+}
+
+# Frase curta usada só para pré-aquecer a conexão/voz ao abrir o chat.
+PREWARM_LINES = {
+    "pt": "Estou aqui. Começamos quando você estiver pronto.",
+    "en": "I'm here. We begin when you are ready.",
+    "es": "Estoy aquí. Empezamos cuando estés listo.",
+}
+
+# Quebra de frases para sintetizar/tocar em fila (a 1ª frase toca sem esperar o resto).
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 
 
-def tts_key(text: str, voice_id: str, lang: str = "pt") -> str:
+def split_sentences(text: str, max_chars: int = 220) -> list:
+    text = (text or "").strip()
+    if not text:
+        return []
+    chunks, buf = [], ""
+    for part in _SENTENCE_SPLIT_RE.split(text):
+        part = part.strip()
+        if not part:
+            continue
+        if buf and len(buf) + 1 + len(part) > max_chars:
+            chunks.append(buf)
+            buf = part
+        else:
+            buf = f"{buf} {part}".strip()
+    if buf:
+        chunks.append(buf)
+    return chunks or [text]
+
+
+def tts_key(text: str, voice_id: str, lang: str = "pt", model: Optional[str] = None) -> str:
+    model = model or TTS_MODEL
     vc = get_voice_config(voice_id)
-    return hashlib.sha256(f"{lang}|{text}|{vc['voice']}|{vc['speed']}|{TTS_MODEL}|mp3".encode()).hexdigest()
+    return hashlib.sha256(f"{lang}|{model}|{text}|{vc['voice']}|{vc['speed']}|mp3".encode()).hexdigest()
 
 
-async def _synth_cached(text: str, voice_id: str = DEFAULT_VOICE_ID, lang: str = "pt") -> bytes:
+async def _synth_cached(text: str, voice_id: str = DEFAULT_VOICE_ID, lang: str = "pt", model: Optional[str] = None) -> bytes:
+    model = model or TTS_MODEL
     text = clean_for_tts(text, lang)
     if not text:
         raise ValueError("Texto vazio")
     vc = get_voice_config(voice_id)
-    key = tts_key(text, voice_id, lang)
+    key = tts_key(text, voice_id, lang, model)
     cached = await db.tts_cache.find_one({"key": key}, {"_id": 0, "audio": 1})
     if cached:
         return bytes(cached["audio"])
     audio = await _tts.generate_speech(
-        text=text, model=TTS_MODEL, voice=vc["voice"], speed=vc["speed"], response_format="mp3",
+        text=text, model=model, voice=vc["voice"], speed=vc["speed"], response_format="mp3",
     )
     await db.tts_cache.update_one(
         {"key": key}, {"$set": {"audio": Binary(audio), "created_at": now_iso()}}, upsert=True
@@ -2466,6 +2512,47 @@ async def _prewarm_audio(text: str, voice_id: str = DEFAULT_VOICE_ID, lang: str 
         logger.exception("TTS prewarm failed")
 
 
+async def _prewarm_demos():
+    """Pré-gera a amostra da landing em cada idioma (modelo de maior qualidade)
+    para que o botão "Ouvir a voz dele" toque instantaneamente a partir do cache."""
+    for lang, line in DEMO_LINES.items():
+        try:
+            await _synth_cached(line, DEFAULT_VOICE_ID, lang, model=TTS_MODEL_DEMO)
+        except Exception:
+            logger.exception("demo prewarm failed for %s", lang)
+
+
+async def _stream_audio(text: str, vc: dict, lang: str, key: str) -> StreamingResponse:
+    """Synthesize sentence by sentence, yielding each audio chunk as soon as it
+    is ready so playback can start before the whole reply is generated."""
+    sentences = split_sentences(text)
+
+    async def gen():
+        collected = []
+        for sentence in sentences:
+            try:
+                chunk = await _synth_cached(sentence, vc["id"], lang)
+            except Exception:
+                logger.exception("sentence TTS failed")
+                chunk = None
+            if chunk:
+                collected.append(chunk)
+                yield chunk
+        if collected:
+            try:
+                await db.tts_cache.update_one(
+                    {"key": key},
+                    {"$set": {"audio": Binary(b"".join(collected)), "created_at": now_iso()}},
+                    upsert=True,
+                )
+            except Exception:
+                logger.exception("TTS stream cache failed")
+
+    return StreamingResponse(
+        gen(), media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"}
+    )
+
+
 def audio_response(audio: bytes) -> Response:
     return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
 
@@ -2475,11 +2562,26 @@ async def tts_demo(request: Request, voice_id: str = DEFAULT_VOICE_ID, lang: str
     try:
         vid = voice_id if voice_id in AVAILABLE_VOICES else DEFAULT_VOICE_ID
         language = normalize_language(lang or request.headers.get("Aurelio-Language"))
-        sample = text.strip() if (text and text.strip()) else DEMO_LINE
-        return audio_response(await _synth_cached(sample, vid, language))
+        sample = text.strip() if (text and text.strip()) else DEMO_LINES.get(language, DEMO_LINE)
+        audio = await _synth_cached(sample, vid, language, model=TTS_MODEL_DEMO)
+        return Response(
+            content=audio, media_type="audio/mpeg",
+            headers={"Cache-Control": "public, max-age=604800"},
+        )
     except Exception as e:
         logger.exception("TTS demo error")
         raise HTTPException(status_code=500, detail=f"Falha na síntese de voz: {e}")
+
+
+@api_router.get("/tts/prewarm")
+async def tts_prewarm(request: Request, lang: str = "pt", user: dict = Depends(get_current_user)):
+    language = normalize_language(lang or request.headers.get("Aurelio-Language"))
+    try:
+        vc = await get_user_voice_config(user["id"])
+        await _synth_cached(PREWARM_LINES.get(language, PREWARM_LINES["pt"]), vc["id"], language)
+    except Exception:
+        logger.exception("TTS prewarm endpoint failed")
+    return {"ok": True}
 
 
 @api_router.post("/tts")
@@ -2525,11 +2627,7 @@ async def message_audio_stream(message_id: str, request: Request, lang: Optional
     cached = await db.tts_cache.find_one({"key": key}, {"_id": 0, "audio": 1})
     if cached:
         return audio_response(bytes(cached["audio"]))
-    try:
-        return audio_response(await _synth_cached(msg["content"], vc["id"], language))
-    except Exception as e:
-        logger.exception("TTS stream fallback error")
-        raise HTTPException(status_code=500, detail=f"Falha na voz: {e}")
+    return await _stream_audio(text, vc, language, key)
 
 
 # ---------------------------------------------------------------- daily reflection
@@ -2742,6 +2840,9 @@ async def startup():
 
     if regenerated:
         logger.info(f"Regenerating {regenerated} pending replies after startup.")
+
+    # Pré-gera as amostras de voz da landing em background (não bloqueia o startup).
+    asyncio.create_task(_prewarm_demos())
 
 
 @app.on_event("shutdown")

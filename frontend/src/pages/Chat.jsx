@@ -14,7 +14,7 @@ import { JournalDrawer } from "@/components/JournalDrawer";
 import { VoiceCall } from "@/components/VoiceCall";
 import { VoiceSettingsDialog } from "@/components/VoiceSettingsDialog";
 import { useVoiceCall } from "@/lib/useVoiceCall";
-import { useTTS } from "@/lib/useTTS";
+import { useTTS, prewarmVoice } from "@/lib/useTTS";
 import { useI18n } from "@/i18n/I18nContext";
 import { LanguageSelector } from "@/components/LanguageSelector";
 
@@ -93,6 +93,11 @@ export default function Chat() {
     if (activeId) localStorage.setItem(activeConversationKey, activeId);
     else localStorage.removeItem(activeConversationKey);
   }, [activeId]);
+
+  // Pré-aquece a voz do idioma atual ao abrir o chat (elimina o atraso da 1ª fala).
+  useEffect(() => {
+    prewarmVoice();
+  }, [language]);
 
   useEffect(() => {
     scrollBottom();
