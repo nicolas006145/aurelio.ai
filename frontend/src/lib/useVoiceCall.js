@@ -4,7 +4,7 @@ import { stopAllAudio } from "@/lib/useTTS";
 import { getCurrentLanguage } from "@/i18n/I18nContext";
 
 const SPEECH_THRESHOLD = 0.018;
-const SILENCE_MS = 700;
+const SILENCE_MS = 650;
 const MAX_TURN_MS = 40000;
 
 const ERROR_MESSAGES = {
@@ -76,10 +76,19 @@ export function useVoiceCall({ getConversationId, onTurn }) {
   useEffect(() => () => hangUp(), [hangUp]);
 
   const speakReply = useCallback(
-    (messageId) =>
+    (messageId, speechEndAt) =>
       new Promise((resolve) => {
         if (!activeRef.current) return resolve();
         const token = localStorage.getItem("aurelio_token");
+        let startLogged = false;
+        const markStart = (via) => {
+          if (startLogged) return;
+          startLogged = true;
+          setPhase("speaking");
+          if (speechEndAt) {
+            console.log(`[call] fala→1º áudio (${via}): ${Math.round(performance.now() - speechEndAt)}ms`);
+          }
+        };
         const playFull = () => {
           fetch(`${API}/messages/${messageId}/audio`, {
             headers: { Authorization: `Bearer ${token}` },
@@ -94,7 +103,7 @@ export function useVoiceCall({ getConversationId, onTurn }) {
               a.onended = finish;
               a.onerror = finish;
               a.onpause = finish;
-              setPhase("speaking");
+              markStart("blob");
               a.play().catch(finish);
             })
             .catch(() => resolve());
@@ -155,7 +164,7 @@ export function useVoiceCall({ getConversationId, onTurn }) {
                 sourceBuffer.addEventListener("error", () => {
                   if (!cancelled) { cancelled = true; playFull(); }
                 });
-                setPhase("speaking");
+                markStart("stream");
                 audio.play().catch(() => {});
                 (async () => {
                   try {
@@ -208,6 +217,7 @@ export function useVoiceCall({ getConversationId, onTurn }) {
     let speechStarted = false;
     let lastVoice = Date.now();
     let started = Date.now();
+    let speechEndAt = 0;
     const data = new Uint8Array(analyserRef.current.fftSize);
 
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -234,11 +244,15 @@ export function useVoiceCall({ getConversationId, onTurn }) {
         if (!res.ok) throw new Error("voice failed");
         const out = await res.json();
         if (!activeRef.current) return;
+        const tResp = performance.now();
+        if (speechEndAt) {
+          console.log(`[call] fala→resposta (STT+LLM): ${Math.round(tResp - speechEndAt)}ms`);
+        }
         if (!out.reply) return listen();
         setLastTranscript(out.transcript);
         setLastReply(out.reply);
         onTurn(out, convId);
-        await speakReply(out.message_id);
+        await speakReply(out.message_id, speechEndAt || tResp);
         audioRef.current = null;
         if (activeRef.current) listen();
       } catch (e) {
@@ -266,7 +280,10 @@ export function useVoiceCall({ getConversationId, onTurn }) {
         speechStarted = true;
         lastVoice = now;
       }
-      if (speechStarted && now - lastVoice > SILENCE_MS) rec.stop();
+      if (speechStarted && now - lastVoice > SILENCE_MS) {
+        speechEndAt = performance.now();
+        rec.stop();
+      }
       else if (speechStarted && now - started > MAX_TURN_MS) rec.stop();
       else if (!speechStarted && now - started > 12000) started = now;
     }, 50);
@@ -291,6 +308,12 @@ export function useVoiceCall({ getConversationId, onTurn }) {
       analyserRef.current = analyser;
       activeRef.current = true;
       setActive(true);
+      // Pré-aquece a voz/conexão do TTS com a persona escolhida, para a 1ª
+      // resposta já sair quente (roda em paralelo, sem bloquear a escuta).
+      const token = localStorage.getItem("aurelio_token");
+      fetch(`${API}/tts/prewarm?lang=${getCurrentLanguage()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
       listen();
     } catch (e) {
       const lang = getCurrentLanguage();

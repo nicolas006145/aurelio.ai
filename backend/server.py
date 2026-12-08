@@ -12,6 +12,7 @@ import uuid
 import asyncio
 import hashlib
 import logging
+import time
 import unicodedata
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -63,7 +64,7 @@ AVAILABLE_VOICES = {
         "id": "male_mature",
         "label": "Aurélio — voz masculina madura",
         "voice": "onyx",
-        "speed": 0.98,
+        "speed": 1.0,
         "gender": "male",
         "persona_name": "Aurélio",
         "description": "Voz grave, madura e serena. Ideal para quem prefere um mentor estoico.",
@@ -90,7 +91,7 @@ AVAILABLE_VOICES = {
         "id": "male_confident",
         "label": "Marco — voz masculina confiante",
         "voice": "echo",
-        "speed": 0.97,
+        "speed": 1.0,
         "gender": "male",
         "persona_name": "Marco",
         "description": "Voz profunda, confiante e direta. Para quem gosta de firmeza com serenidade.",
@@ -1139,7 +1140,13 @@ AURELIO_SYSTEM_PROMPT = build_system_prompt("Aurélio", "male")
 
 VOICE_MODE_PROMPT = """
 
-MODO VOZ EM TEMPO REAL: a pessoa está numa ligação com você. Responda CURTO, suave, conversacional — UM só parágrafo de 30 a 80 palavras. Fale com calma, como numa conversa de verdade. Quando couber, termine com uma pergunta curta para manter o diálogo."""
+MODO LIGAÇÃO (fala, não escrita): você está numa chamada de voz com a pessoa. Estas regras valem SÓ na chamada.
+- Responda CURTO: 1 a 3 frases por vez, no máximo. Uma ideia por resposta — é conversa, não aula.
+- Fale como numa conversa real: linguagem simples e direta, com contrações e ritmo natural ("tô", "pra", "tá", "a gente") quando combinar com o seu tom. Nunca soe como locutor nem como quem lê um texto.
+- PROIBIDO na chamada: listas, marcadores, títulos, markdown, emojis, parênteses explicativos e blocos longos de texto.
+- Sempre que fizer sentido, termine com uma pergunta curta para a pessoa continuar falando.
+- Se precisar aprofundar, avance um passo por resposta em vez de despejar tudo de uma vez.
+"""
 
 
 def get_voice_config(voice_id: str) -> dict:
@@ -1263,6 +1270,12 @@ def clean_for_tts(text: str, lang: str = "pt") -> str:
     text = re.sub(r"\"(.{1,80})\"", r"\1", text)
     text = re.sub(r"\s+([,.;:!?])", r"\1", text)
     text = re.sub(r"([,.;:!?])(?=[^\s\d])", r"\1 ", text)
+
+    # Pausas naturais na fala: reticências com espaço para respirar (e sem
+    # exagero), sem vírgulas ou reticências duplicadas.
+    text = re.sub(r",\s*(?:,\s*)+", ", ", text)
+    text = re.sub(r"\s*\.{3,}\s*", "… ", text)
+    text = re.sub(r"\s*…(?:\s*…)+\s*", "… ", text)
 
     # Normalize all whitespace and line breaks.
     text = re.sub(r"\s+", " ", text).strip()
@@ -2649,17 +2662,20 @@ async def voice_turn(conversation_id: str, request: Request, audio: UploadFile =
         "en": "Conversation in English with a stoic mentor.",
         "es": "Conversación en español con un mentor estoico.",
     }.get(language, "Conversa em português do Brasil com um mentor estoico.")
+    t_stt = time.perf_counter()
     try:
         result = await _stt.transcribe(bio, language=stt_lang, prompt=stt_prompt)
         transcript = (result.text if hasattr(result, "text") else str(result)).strip()
     except Exception as e:
         logger.exception("STT error")
         raise HTTPException(status_code=500, detail=f"Falha ao transcrever: {e}")
+    logger.info("[voice] stt=%.0fms", (time.perf_counter() - t_stt) * 1000)
 
     if len(transcript) < 2:
         return {"transcript": "", "reply": None}
 
     vc = await get_user_voice_config(user["id"])
+    t_llm = time.perf_counter()
     user_msg, assistant_msg, new_title, _ = await start_turn(conversation_id, transcript, "voice", vc["id"], language)
     while not _live.get(assistant_msg["id"], {}).get("done"):
         await asyncio.sleep(0.05)
@@ -2667,12 +2683,10 @@ async def voice_turn(conversation_id: str, request: Request, audio: UploadFile =
     if state["error"]:
         raise HTTPException(status_code=500, detail="Mentor não conseguiu responder agora")
     reply = state["content"].strip()
-    try:
-        # Voz no idioma REAL da resposta (não o da interface).
-        reply_lang = detect_language(reply, language)
-        await _synth_cached(reply, vc["id"], reply_lang)
-    except Exception:
-        logger.exception("voice TTS prewarm failed")
+    # Nada de pré-síntese bloqueante aqui: o front busca /audio/stream logo em
+    # seguida e o TTS começa pela 1ª frase, então sintetizar tudo agora só
+    # atrasaria o primeiro áudio. O cache é populado pelo próprio stream.
+    logger.info("[voice] llm=%.0fms", (time.perf_counter() - t_llm) * 1000)
     return {
         "transcript": transcript, "reply": reply, "message_id": assistant_msg["id"],
         "user_message_id": user_msg["id"], "title": new_title,
@@ -2733,6 +2747,21 @@ def split_sentences(text: str, max_chars: int = 220) -> list:
     return chunks or [text]
 
 
+def shorten_first_chunk(chunk: str, min_words: int = 5, max_words: int = 12) -> list:
+    """Quebra a 1ª frase num trecho curto para o TTS começar a falar mais cedo.
+
+    Se a frase for longa, corta na primeira vírgula/dois-pontos (quando o trecho
+    já tem palavras suficientes); senão, corta no limite de palavras. O resto
+    vira a próxima frase, sintetizada em paralelo."""
+    words = chunk.split()
+    if len(words) <= max_words:
+        return [chunk]
+    parts = re.split(r"[,:]\s+", chunk, maxsplit=1)
+    if len(parts) == 2 and min_words <= len(parts[0].split()) <= max_words:
+        return [parts[0], parts[1]]
+    return [" ".join(words[:max_words]), " ".join(words[max_words:])]
+
+
 def tts_key(text: str, voice_id: str, lang: str = "pt", model: Optional[str] = None) -> str:
     model = model or TTS_MODEL
     vc = get_voice_config(voice_id)
@@ -2775,20 +2804,32 @@ async def _prewarm_demos():
             logger.exception("demo prewarm failed for %s", lang)
 
 
-async def _stream_audio(text: str, vc: dict, lang: str, key: str) -> StreamingResponse:
+async def _stream_audio(text: str, vc: dict, lang: str, key: str, t0: Optional[float] = None) -> StreamingResponse:
     """Synthesize sentence by sentence, yielding each audio chunk as soon as it
-    is ready so playback can start before the whole reply is generated."""
+    is ready so playback can start before the whole reply is generated.
+
+    A 1ª frase é encurtada (corte na 1ª vírgula ou em ~12 palavras) para o áudio
+    começar antes, e as frases seguintes são sintetizadas em paralelo (ficam
+    prontas enquanto a 1ª toca), evitando lacunas entre elas."""
     sentences = split_sentences(text)
+    if sentences:
+        sentences = shorten_first_chunk(sentences[0]) + sentences[1:]
+    tasks = [asyncio.create_task(_synth_cached(s, vc["id"], lang)) for s in sentences]
 
     async def gen():
         collected = []
-        for sentence in sentences:
+        first_audio = False
+        for task in tasks:
             try:
-                chunk = await _synth_cached(sentence, vc["id"], lang)
+                chunk = await task
             except Exception:
                 logger.exception("sentence TTS failed")
                 chunk = None
             if chunk:
+                if not first_audio:
+                    first_audio = True
+                    if t0 is not None:
+                        logger.info("[tts] first_audio=%.0fms (chunks=%d)", (time.perf_counter() - t0) * 1000, len(sentences))
                 collected.append(chunk)
                 yield chunk
         if collected:
@@ -2883,7 +2924,7 @@ async def message_audio_stream(message_id: str, request: Request, lang: Optional
     cached = await db.tts_cache.find_one({"key": key}, {"_id": 0, "audio": 1})
     if cached:
         return audio_response(bytes(cached["audio"]))
-    return await _stream_audio(text, vc, language, key)
+    return await _stream_audio(text, vc, language, key, t0=time.perf_counter())
 
 
 # ---------------------------------------------------------------- daily reflection
