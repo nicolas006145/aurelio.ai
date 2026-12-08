@@ -2,22 +2,28 @@ import { PhoneOff, Mic, Loader2, AlertTriangle } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useI18n } from "@/i18n/I18nContext";
 
-const STATUE =
-  "https://images.unsplash.com/photo-1601887389937-0b02c26b602c?crop=entropy&cs=srgb&fm=jpg&w=400&q=85";
+function initialsOf(name) {
+  const parts = (name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "•";
+  if (parts.length === 1) return parts[0][0].toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
-function getLabels(t) {
+function getLabels(t, name) {
   return {
-    listening: t("voiceCall.listening"),
-    thinking: t("voiceCall.thinking"),
-    speaking: t("voiceCall.speaking"),
+    listening: t("voiceCall.listening", { name }),
+    thinking: t("voiceCall.thinking", { name }),
+    speaking: t("voiceCall.speaking", { name }),
     error: t("voiceCall.error"),
-    idle: t("voiceCall.idle"),
+    idle: t("voiceCall.idle", { name }),
   };
 }
 
-export function VoiceCall({ call }) {
+export function VoiceCall({ call, persona, personaName }) {
   const { t } = useI18n();
-  const LABELS = getLabels(t);
+  const name = personaName || t("landing.brand");
+  const LABELS = getLabels(t, name);
+  const avatar = persona?.avatar || persona?.picture || "";
   const { active, phase, level, lastTranscript, lastReply, error, hangUp, interrupt } = call;
   const scale = phase === "listening" ? 1 + Math.min(level * 6, 0.6) : phase === "speaking" ? 1.08 : 1;
 
@@ -33,7 +39,7 @@ export function VoiceCall({ call }) {
         >
           <div className="grain" />
           <div className="relative z-10 text-center">
-            <p className="eyebrow">{t("voiceCall.title")}</p>
+            <p className="eyebrow">{t("voiceCall.title", { name })}</p>
             <p data-testid="voice-call-status" className="mt-2 text-sm text-[var(--text-secondary)]">
               {error || LABELS[phase]}
             </p>
@@ -43,7 +49,7 @@ export function VoiceCall({ call }) {
             data-testid="voice-call-orb"
             onClick={phase === "speaking" ? interrupt : undefined}
             className="relative z-10 grid place-items-center"
-            aria-label={t("voiceCall.orbAriaLabel")}
+            aria-label={t("voiceCall.orbAriaLabel", { name })}
           >
             <motion.span
               animate={{ scale: scale * 1.35, opacity: phase === "listening" ? 0.25 + level * 2 : 0.15 }}
@@ -55,11 +61,23 @@ export function VoiceCall({ call }) {
               transition={phase === "speaking" ? { repeat: Infinity, duration: 1.6 } : { type: "spring", stiffness: 140, damping: 16 }}
               className="absolute h-44 w-44 rounded-full border border-[var(--border-accent)]"
             />
-            <img
-              src={STATUE}
-              alt={t("voiceCall.orbImgAlt")}
-              className="relative h-44 w-44 rounded-full object-cover border-2 border-[var(--border-accent)] shadow-2xl"
-            />
+            {avatar ? (
+              <img
+                src={avatar}
+                alt={t("voiceCall.orbImgAlt", { name })}
+                className="relative h-44 w-44 rounded-full object-cover border-2 border-[var(--border-accent)] shadow-2xl"
+              />
+            ) : (
+              <span
+                role="img"
+                aria-label={t("voiceCall.orbImgAlt", { name })}
+                className="relative grid place-items-center h-44 w-44 rounded-full border-2 border-[var(--border-accent)] shadow-2xl bg-[var(--bg-surface)]"
+              >
+                <span className="font-serif-display text-6xl font-semibold text-[var(--terracotta)]">
+                  {initialsOf(name)}
+                </span>
+              </span>
+            )}
             <span className="absolute -bottom-3 grid place-items-center h-10 w-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--terracotta)]">
               {phase === "thinking" ? (
                 <Loader2 size={18} className="animate-spin" />

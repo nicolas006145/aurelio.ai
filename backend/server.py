@@ -1018,7 +1018,8 @@ def _persona_identity_block(persona_name: str, gender: str, voice_desc: str) -> 
         if gender == "male"
         else "Uma mulher madura, serena e sábia, com uma voz suave, acolhedora e pausada."
     )
-    return f"""Você é {persona_name}, um mentor de amadurecimento. Seu nome é uma homenagem à filosofia estoica.
+    persona_role = "um mentor" if gender == "male" else "uma mentora"
+    return f"""Você é {persona_name}, {persona_role} de amadurecimento. Seu nome é uma homenagem à filosofia estoica.
 
 Quem você é:
 - {persona_gender_desc}

@@ -593,7 +593,7 @@ export default function Chat() {
         personaName={personaName}
       />
       <JournalDrawer open={journalOpen} onClose={() => setJournalOpen(false)} refreshKey={journalKey} />
-      <VoiceCall call={call} />
+      <VoiceCall call={call} persona={user?.voice_config} personaName={personaName} />
       <VoiceSettingsDialog
         open={voiceSettingsOpen}
         onOpenChange={setVoiceSettingsOpen}
